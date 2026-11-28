@@ -41,9 +41,29 @@ pub trait Overlay {
     fn hide(&self);
 }
 
+/// What key capture reports while a mode is active.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CaptureEvent {
+    Key(Key),
+    /// The OS turned the key tap off (e.g. a callback timed out). Keys may now leak.
+    TapDisabled,
+    /// A mouse button went down anywhere.
+    MouseDown,
+    /// A different window or app took focus.
+    FocusChanged,
+}
+
+impl CaptureEvent {
+    /// True for events after which the active mode must exit and the overlay hide.
+    pub fn ends_mode(&self) -> bool {
+        !matches!(self, CaptureEvent::Key(_))
+    }
+}
+
 pub trait KeyCapture {
-    /// Swallows every key until `stop`, handing each to `on_key`. No key reaches the app below.
-    fn start(&self, on_key: Box<dyn FnMut(Key) + Send>) -> Result<()>;
+    /// Swallows every key until `stop`, handing each to `on_event`, along with the
+    /// interruptions that must end the mode. No key reaches the app below.
+    fn start(&self, on_event: Box<dyn FnMut(CaptureEvent) + Send>) -> Result<()>;
     fn stop(&self);
 }
 

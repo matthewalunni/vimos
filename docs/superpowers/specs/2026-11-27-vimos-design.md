@@ -289,8 +289,10 @@ Missing or bad config falls back to defaults and logs a warning. It never fails 
 ## Spike findings (2026-11-28)
 
 Measured with `spike/` (a release build of a Rust walk of the focused window's tree:
-batched `AXRole`/`AXPosition`/`AXSize`/`AXChildren` fetches plus an
-`AXUIElementCopyActionNames` call on every node).
+batched `AXRole`/`AXPosition`/`AXSize`/`AXChildren` fetches, plus an
+`AXUIElementCopyActionNames` call on every node whose role isn't already actionable).
+The priming-timing and re-activation observations below came from shell loops and
+`osascript` around the spike binary, not from code in `spike/`.
 
 **Slack isn't installed on Matt's Mac, so Discord (also an Electron chat app) stood in.
 The Slack numbers still need to be checked on a machine with Slack.**
@@ -310,18 +312,28 @@ The Slack numbers still need to be checked on a machine with Slack.**
   - The daemon primes every running app when it starts, and primes each app as it
     launches (`NSWorkspace` launch notifications). That way every later activation
     already has the tree.
-  - If a hint scan of an app that was just primed finds fewer than 5 actionable elements,
-    vimos re-activates that app once, waits about 300 ms, and scans again.
+  - **Proposed, needs Matt's OK:** if a hint scan finds fewer than 5 actionable
+    elements in an app vimos just primed, vimos sends `activate` to that app once,
+    waits about 300 ms, and scans again. In the test the app was already frontmost, so
+    `activate` didn't change which app had focus. If that turns out not to hold under
+    AeroSpace, it breaks the "stealing focus" anti-goal. In that case drop the retry and
+    show "re-focus this app once" instead. The threshold of 5 and the 300 ms delay are
+    guesses that haven't been measured.
 - **Setting the flag fails with `kAXErrorCannotComplete` (-25204) while an app is busy
   launching**, at a 0.1 s messaging timeout. Retry priming after launch notifications,
   and use a longer timeout (around 1 s) for the priming call only.
-- **Speed is within the 150 ms target** for a window of this size, even with the
-  action-name call on every node. A real Slack channel is bigger, so measure it there
-  before adding parallel walks.
+- **Speed is within the 150 ms target** for a window of this size. Treat it as a lower
+  bound. A real Slack channel is bigger, and the backend will also fetch hidden,
+  enabled and subrole attributes. Cold first walks right after priming took 10–33 ms,
+  but they only found the window frame. Measure on Slack before adding parallel walks.
+- **Priming every running app turns Chromium accessibility on for good** in Chrome,
+  VS Code and other Chromium apps. That is known to cost some CPU and memory, which
+  the spike didn't measure. The backend plan should consider priming only Electron
+  apps or an allowlist.
 - **Chrome** exposed only its toolbar and tabs in this test, not page content. That's
   fine, because Vimium covers browsers (a non-goal).
 - **Rust bindings are bearable.** `accessibility-sys` and `core-foundation` covered every
-  call. The spike is about 130 lines, with `unsafe` limited to the FFI calls and a few
+  call. The spike is about 120 lines, with `unsafe` limited to the FFI calls and a few
   CF wrapping helpers. **Decision: the macOS backend stays in Rust.** The Swift fallback
   isn't needed.
 - The terminal already had Accessibility permission. `AXIsProcessTrusted()` returned true.

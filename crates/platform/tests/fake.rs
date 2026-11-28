@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use vimos_core::{Action, Edge, Element, ElementId, HintMode, HintOutcome, Key, Prefer, Rect, Role, ScrollArea, ScrollAreaId};
-use vimos_platform::{KeyCapture, Overlay, Platform, Result, WindowInfo};
+use std::sync::{Arc, Mutex};
+use vimos_platform::{CaptureEvent, KeyCapture, Overlay, Platform, Result, WindowInfo};
 
 struct NoOverlay;
 impl Overlay for NoOverlay {
@@ -9,9 +10,12 @@ impl Overlay for NoOverlay {
     fn hide(&self) {}
 }
 
-struct NoCapture;
-impl KeyCapture for NoCapture {
-    fn start(&self, _: Box<dyn FnMut(Key) + Send>) -> Result<()> {
+/// Delivers one key, then reports that the OS turned the tap off.
+struct ScriptedCapture;
+impl KeyCapture for ScriptedCapture {
+    fn start(&self, mut on_event: Box<dyn FnMut(CaptureEvent) + Send>) -> Result<()> {
+        on_event(CaptureEvent::Key(Key::Char { c: 'j', shift: false }));
+        on_event(CaptureEvent::TapDisabled);
         Ok(())
     }
     fn stop(&self) {}
@@ -54,7 +58,7 @@ impl Platform for FakePlatform {
         &NoOverlay
     }
     fn key_capture(&self) -> &dyn KeyCapture {
-        &NoCapture
+        &ScriptedCapture
     }
 }
 
@@ -69,4 +73,15 @@ fn hint_mode_drives_a_backend_through_the_trait() {
     let element = elements.iter().find(|e| e.id == id).unwrap();
     platform.perform(&window, element, action, Prefer::Click).unwrap();
     assert_eq!(*fake.performed.borrow(), vec![(ElementId(10), Action::Activate, Prefer::Click)]);
+}
+
+#[test]
+fn capture_reports_interruptions_as_well_as_keys() {
+    let fake = FakePlatform::default();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    fake.key_capture().start(Box::new(move |e| sink.lock().unwrap().push(e))).unwrap();
+    let seen = seen.lock().unwrap();
+    assert_eq!(*seen, vec![CaptureEvent::Key(Key::Char { c: 'j', shift: false }), CaptureEvent::TapDisabled]);
+    assert!(seen.iter().filter(|e| e.ends_mode()).eq([&CaptureEvent::TapDisabled]));
 }
