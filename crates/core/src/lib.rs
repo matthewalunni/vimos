@@ -4,9 +4,11 @@ mod geometry;
 mod hint;
 mod key;
 mod labels;
+mod scroll;
 
 pub use element::*;
 pub use geometry::*;
 pub use hint::*;
 pub use key::*;
 pub use labels::*;
+pub use scroll::*;
