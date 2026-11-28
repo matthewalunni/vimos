@@ -1,4 +1,5 @@
 //! OS-independent logic for vimos: element filtering, labels, modes and config.
+mod config;
 mod element;
 mod geometry;
 mod hint;
@@ -6,6 +7,7 @@ mod key;
 mod labels;
 mod scroll;
 
+pub use config::*;
 pub use element::*;
 pub use geometry::*;
 pub use hint::*;
