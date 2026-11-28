@@ -23,6 +23,8 @@ pub struct HintMode {
     labels: Vec<(String, ElementId)>,
     roles: Vec<Role>,
     typed: String,
+    /// Set once the mode has returned `Act` or `Cancel`; later keys only cancel.
+    done: bool,
 }
 
 impl HintMode {
@@ -32,8 +34,9 @@ impl HintMode {
             .iter()
             .map(|(_, id)| elements.iter().find(|e| e.id == *id).map_or(Role::Other, |e| e.role))
             .collect();
-        let mode = HintMode { labels, roles, typed: String::new() };
-        let outcome = if mode.labels.is_empty() { HintOutcome::Cancel } else { mode.progress() };
+        let done = labels.is_empty();
+        let mode = HintMode { labels, roles, typed: String::new(), done };
+        let outcome = if mode.done { HintOutcome::Cancel } else { mode.progress() };
         (mode, outcome)
     }
 
@@ -43,6 +46,15 @@ impl HintMode {
     }
 
     pub fn on_key(&mut self, key: Key) -> HintOutcome {
+        if self.done {
+            return HintOutcome::Cancel;
+        }
+        let outcome = self.handle(key);
+        self.done = matches!(outcome, HintOutcome::Act { .. } | HintOutcome::Cancel);
+        outcome
+    }
+
+    fn handle(&mut self, key: Key) -> HintOutcome {
         match key {
             Key::Esc => HintOutcome::Cancel,
             Key::Backspace => {
@@ -157,6 +169,22 @@ mod tests {
     fn esc_cancels() {
         let (mut m, _) = HintMode::new(&[el(1, Role::Button, 20.)], &abc());
         assert_eq!(m.on_key(Key::Esc), HintOutcome::Cancel);
+    }
+
+    #[test]
+    fn keys_after_cancel_or_act_do_nothing() {
+        let (mut m, _) = HintMode::new(&[el(1, Role::Button, 20.)], &abc());
+        assert_eq!(m.on_key(Key::Esc), HintOutcome::Cancel);
+        assert_eq!(m.on_key(ch('a')), HintOutcome::Cancel);
+        let (mut m, _) = HintMode::new(&[el(1, Role::Button, 20.)], &abc());
+        assert!(matches!(m.on_key(ch('a')), HintOutcome::Act { .. }));
+        assert_eq!(m.on_key(ch('a')), HintOutcome::Cancel);
+    }
+
+    #[test]
+    fn empty_mode_stays_cancelled() {
+        let (mut m, _) = HintMode::new(&[], &abc());
+        assert_eq!(m.on_key(ch('a')), HintOutcome::Cancel);
     }
 
     #[test]
