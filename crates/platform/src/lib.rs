@@ -1,0 +1,62 @@
+//! The interface each OS backend (macOS now; Hyprland and Windows later) implements.
+//! The core never sees platform handles: elements and scroll areas carry opaque ids
+//! that the backend resolves.
+use vimos_core::{Action, Edge, Element, Key, Prefer, Rect, ScrollArea, ScrollAreaId};
+
+pub type Result<T> = std::result::Result<T, PlatformError>;
+
+#[derive(Debug)]
+pub enum PlatformError {
+    /// The process lacks the OS permission to read other apps (Accessibility on macOS).
+    NotTrusted,
+    NoFocusedWindow,
+    Timeout,
+    Other(String),
+}
+
+impl std::fmt::Display for PlatformError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PlatformError::NotTrusted => write!(f, "vimos doesn't have accessibility permission"),
+            PlatformError::NoFocusedWindow => write!(f, "no focused window"),
+            PlatformError::Timeout => write!(f, "the app didn't answer in time"),
+            PlatformError::Other(s) => write!(f, "{s}"),
+        }
+    }
+}
+
+impl std::error::Error for PlatformError {}
+
+#[derive(Clone, Debug)]
+pub struct WindowInfo {
+    /// Bundle id on macOS, app id on Linux. Keys per-app config.
+    pub app_id: String,
+    pub frame: Rect,
+}
+
+pub trait Overlay {
+    /// Draws `labels` at their frames, highlighting the `typed` prefix.
+    fn show_labels(&self, labels: &[(Rect, String)], typed: &str);
+    fn show_outline(&self, frame: Rect);
+    fn hide(&self);
+}
+
+pub trait KeyCapture {
+    /// Swallows every key until `stop`, handing each to `on_key`. No key reaches the app below.
+    fn start(&self, on_key: Box<dyn FnMut(Key) + Send>) -> Result<()>;
+    fn stop(&self);
+}
+
+pub trait Platform {
+    fn focused_window(&self) -> Result<WindowInfo>;
+    fn actionable_elements(&self, w: &WindowInfo) -> Result<Vec<Element>>;
+    fn scroll_areas(&self, w: &WindowInfo) -> Result<Vec<ScrollArea>>;
+    fn focused_scroll_area(&self, w: &WindowInfo) -> Option<ScrollAreaId>;
+    /// `Activate` with `Prefer::Press` tries the accessibility press and falls back to a
+    /// click; with `Prefer::Click` it always clicks the element's center.
+    fn perform(&self, w: &WindowInfo, e: &Element, action: Action, prefer: Prefer) -> Result<()>;
+    fn scroll(&self, area: &ScrollArea, dx: f64, dy: f64) -> Result<()>;
+    fn scroll_to(&self, area: &ScrollArea, edge: Edge) -> Result<()>;
+    fn overlay(&self) -> &dyn Overlay;
+    fn key_capture(&self) -> &dyn KeyCapture;
+}

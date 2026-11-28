@@ -76,11 +76,11 @@ impl Config {
         } else {
             config.hint.alphabet = alphabet;
         }
-        if !(config.hint.font_size > 0.0) {
+        if !positive(config.hint.font_size) {
             warnings.push(format!("hint.font_size must be positive, using {DEFAULT_FONT_SIZE}"));
             config.hint.font_size = DEFAULT_FONT_SIZE;
         }
-        if !(config.scroll.line > 0.0) {
+        if !positive(config.scroll.line) {
             warnings.push(format!("scroll.line must be positive, using {DEFAULT_LINE}"));
             config.scroll.line = DEFAULT_LINE;
         }
@@ -103,6 +103,11 @@ impl Config {
     pub fn prefer_for(&self, app_id: &str) -> Prefer {
         self.apps.get(app_id).map_or(Prefer::Press, |a| a.prefer)
     }
+}
+
+/// True for finite numbers above zero (rejects NaN and infinity too).
+fn positive(n: f64) -> bool {
+    n.is_finite() && n > 0.0
 }
 
 /// Lowercases and drops repeated letters, keeping the first of each.

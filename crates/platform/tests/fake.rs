@@ -1,0 +1,72 @@
+use std::cell::RefCell;
+use vimos_core::{Action, Edge, Element, ElementId, HintMode, HintOutcome, Key, Prefer, Rect, Role, ScrollArea, ScrollAreaId};
+use vimos_platform::{KeyCapture, Overlay, Platform, Result, WindowInfo};
+
+struct NoOverlay;
+impl Overlay for NoOverlay {
+    fn show_labels(&self, _: &[(Rect, String)], _: &str) {}
+    fn show_outline(&self, _: Rect) {}
+    fn hide(&self) {}
+}
+
+struct NoCapture;
+impl KeyCapture for NoCapture {
+    fn start(&self, _: Box<dyn FnMut(Key) + Send>) -> Result<()> {
+        Ok(())
+    }
+    fn stop(&self) {}
+}
+
+#[derive(Default)]
+struct FakePlatform {
+    performed: RefCell<Vec<(ElementId, Action, Prefer)>>,
+}
+
+const WINDOW: Rect = Rect { x: 0.0, y: 0.0, w: 800.0, h: 600.0 };
+
+impl Platform for FakePlatform {
+    fn focused_window(&self) -> Result<WindowInfo> {
+        Ok(WindowInfo { app_id: "com.tinyspeck.slackmacgap".into(), frame: WINDOW })
+    }
+    fn actionable_elements(&self, _: &WindowInfo) -> Result<Vec<Element>> {
+        Ok(vec![
+            Element { id: ElementId(10), role: Role::Button, frame: Rect { x: 0., y: 0., w: 100., h: 40. }, pressable: true },
+            Element { id: ElementId(11), role: Role::Link, frame: Rect { x: 0., y: 50., w: 50., h: 20. }, pressable: true },
+        ])
+    }
+    fn scroll_areas(&self, _: &WindowInfo) -> Result<Vec<ScrollArea>> {
+        Ok(vec![ScrollArea { id: ScrollAreaId(1), frame: WINDOW }])
+    }
+    fn focused_scroll_area(&self, _: &WindowInfo) -> Option<ScrollAreaId> {
+        None
+    }
+    fn perform(&self, _: &WindowInfo, e: &Element, action: Action, prefer: Prefer) -> Result<()> {
+        self.performed.borrow_mut().push((e.id, action, prefer));
+        Ok(())
+    }
+    fn scroll(&self, _: &ScrollArea, _: f64, _: f64) -> Result<()> {
+        Ok(())
+    }
+    fn scroll_to(&self, _: &ScrollArea, _: Edge) -> Result<()> {
+        Ok(())
+    }
+    fn overlay(&self) -> &dyn Overlay {
+        &NoOverlay
+    }
+    fn key_capture(&self) -> &dyn KeyCapture {
+        &NoCapture
+    }
+}
+
+#[test]
+fn hint_mode_drives_a_backend_through_the_trait() {
+    let fake = FakePlatform::default();
+    let platform: &dyn Platform = &fake; // proves the trait is object-safe
+    let window = platform.focused_window().unwrap();
+    let elements = platform.actionable_elements(&window).unwrap();
+    let (mut mode, _) = HintMode::new(&elements, &['a', 's', 'd']);
+    let HintOutcome::Act { id, action } = mode.on_key(Key::Char { c: 'a', shift: false }) else { panic!("expected Act") };
+    let element = elements.iter().find(|e| e.id == id).unwrap();
+    platform.perform(&window, element, action, Prefer::Click).unwrap();
+    assert_eq!(*fake.performed.borrow(), vec![(ElementId(10), Action::Activate, Prefer::Click)]);
+}
