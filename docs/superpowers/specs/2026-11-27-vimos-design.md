@@ -285,3 +285,43 @@ Missing or bad config falls back to defaults and logs a warning. It never fails 
 - Label styling (colors, padding). Keep it legible in light and dark themes.
 - The socket protocol format (line-delimited JSON is fine).
 - Whether to add a "move mouse only" action, and which key triggers it.
+
+## Spike findings (2026-11-28)
+
+Measured with `spike/` (a release build of a Rust walk of the focused window's tree:
+batched `AXRole`/`AXPosition`/`AXSize`/`AXChildren` fetches plus an
+`AXUIElementCopyActionNames` call on every node).
+
+**Slack isn't installed on Matt's Mac, so Discord (also an Electron chat app) stood in.
+The Slack numbers still need to be checked on a machine with Slack.**
+
+| App | Nodes | Actionable | Warm walk |
+|---|---|---|---|
+| Discord, main window (after priming took effect) | 370 | 98 (81 with a frame) | 43–109 ms |
+| Chrome, browser chrome only | 90 | 48 | 49–157 ms |
+| Finder | 11 | 0 | 4 ms |
+
+- **`AXManualAccessibility` works on Electron.** Setting it returns success. The full
+  tree then appears, so the `--force-renderer-accessibility` launcher isn't needed.
+- **Priming only takes effect when the app is next activated.** On an app that was
+  already running and loaded, setting the flag changed nothing for 20 s while the app
+  stayed frontmost. Once the app was re-activated, the full tree was there within 0.4 s.
+  Design change:
+  - The daemon primes every running app when it starts, and primes each app as it
+    launches (`NSWorkspace` launch notifications). That way every later activation
+    already has the tree.
+  - If a hint scan of an app that was just primed finds fewer than 5 actionable elements,
+    vimos re-activates that app once, waits about 300 ms, and scans again.
+- **Setting the flag fails with `kAXErrorCannotComplete` (-25204) while an app is busy
+  launching**, at a 0.1 s messaging timeout. Retry priming after launch notifications,
+  and use a longer timeout (around 1 s) for the priming call only.
+- **Speed is within the 150 ms target** for a window of this size, even with the
+  action-name call on every node. A real Slack channel is bigger, so measure it there
+  before adding parallel walks.
+- **Chrome** exposed only its toolbar and tabs in this test, not page content. That's
+  fine, because Vimium covers browsers (a non-goal).
+- **Rust bindings are bearable.** `accessibility-sys` and `core-foundation` covered every
+  call. The spike is about 130 lines, with `unsafe` limited to the FFI calls and a few
+  CF wrapping helpers. **Decision: the macOS backend stays in Rust.** The Swift fallback
+  isn't needed.
+- The terminal already had Accessibility permission. `AXIsProcessTrusted()` returned true.

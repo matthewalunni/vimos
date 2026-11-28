@@ -1,0 +1,9 @@
+[package]
+name = "vimos-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+accessibility-sys = "0.2"
+core-foundation = "0.10"
