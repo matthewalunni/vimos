@@ -1,57 +1,212 @@
 # vimos
 
-Keyboard hints for every app: click, scroll and focus anything on screen without the
-mouse. Personal tool; macOS first, Hyprland and Windows later.
+Keyboard hints for every macOS app. Press a key and every clickable thing in the focused
+window gets a short label: type the label to click it. A scroll mode moves through lists
+with `j`/`k`, `/` searches what's in a pane like nvim, and a 3×3 grid can click anywhere,
+even where apps expose nothing to click.
 
-Design: [docs/superpowers/specs/2026-11-27-vimos-design.md](docs/superpowers/specs/2026-11-27-vimos-design.md)
+It works the way Vimium works in a browser, but for Finder, Messages, Slack, Discord,
+System Settings and most other apps. It reads the macOS Accessibility tree and draws
+labels over the window; nothing is injected into the apps.
 
-## Install (macOS)
+Part of [vim-everywhere](https://github.com/matthewalunni/vim-everywhere).
+
+> Status: personal project, used daily. Tested on macOS 26 on Apple Silicon. Linux
+> (Hyprland) and Windows are designed for but not built yet.
+
+## What you get
+
+| Command | Does |
+|---|---|
+| `vimos hint` | Labels everything clickable in the focused window. Type a label to click it (the letters you've typed dim). `Shift` on the last letter right-clicks. `Esc`, or running `vimos hint` again, cancels. |
+| `vimos scroll` | Scroll mode on the focused pane, shown with a yellow outline. `j`/`k` move one row (they send arrow keys), `h`/`l` left/right, `d`/`u` half a page, `gg`/`G` top/bottom, `Tab` next pane, `Esc` or `i` to leave. |
+| `/` (in scroll mode) | nvim-like search of what's in view in the pane. Type to outline matches (smartcase: case-insensitive unless you type a capital), `Enter` selects the current match, `n`/`N` go to the next/previous one, `Esc` clears. |
+| `vimos grid` | Splits the window 3×3, lettered `q w e` / `a s d` / `z x c`. Each letter zooms into that cell, `Backspace` zooms out, `Space` clicks the centre (`Shift+Space` right-clicks), `Esc` cancels. For canvases, games and anything without labels. |
+
+Hint and grid modes close after 10 seconds without a key. A mouse click or switching apps
+ends any mode. While a mode is open, vimos takes every plain key, but key combos with
+`Cmd`, `Ctrl` or `Option` still reach the app, so your window manager keys keep working.
+
+vimos has **no hotkeys of its own**: you bind those three commands to keys with whatever
+you already use (see [Hotkeys](#hotkeys)).
+
+## Requirements
+
+- macOS 14 or later.
+- [Rust](https://rustup.rs) (stable). With Homebrew: `brew install rustup && rustup default stable`.
+  Homebrew's rustup isn't on your `PATH` by default; add `$(brew --prefix rustup)/bin`.
+- Xcode Command Line Tools, for `codesign`: `xcode-select --install`.
+- A hotkey tool: [AeroSpace](https://github.com/nikitabobko/AeroSpace), [skhd](https://github.com/koekeishiya/skhd), [Hammerspoon](https://www.hammerspoon.org), Karabiner-Elements or similar.
+
+## Install
 
 ```sh
+git clone https://github.com/matthewalunni/vimos.git
+cd vimos
 ./scripts/install-macos.sh
 ```
 
-This builds a release binary, wraps it in `~/Applications/Vimos.app`, signs it with your
-`Apple Development` certificate (override with `VIMOS_SIGN_IDENTITY`), links the CLI to
-`~/.local/bin/vimos` (replacing any `cargo install` copy), and starts it at login with a
-LaunchAgent (`local.vimos`). Re-run it after every change.
+The script:
 
-The first time, allow **Vimos** in System Settings → Privacy & Security → Accessibility.
-The daemon waits for that and restarts itself once it's granted. Because builds are
-signed with the same certificate, rebuilds keep the permission.
+1. builds a release binary,
+2. wraps it in `~/Applications/Vimos.app` (no Dock icon) and code-signs it,
+3. links the command to `~/.local/bin/vimos`,
+4. starts it now and at every login, with a LaunchAgent named `local.vimos`.
 
-`vimos doctor` checks the daemon and config. Logs: `~/Library/Logs/vimos.log`.
-Stop it with `launchctl bootout gui/$(id -u)/local.vimos`.
+Then **grant Accessibility permission**: macOS shows a prompt, or go to System Settings →
+Privacy & Security → Accessibility and turn on **Vimos**. vimos waits for this and starts
+working within a couple of seconds, with no restart needed. Check with:
 
-## Keys
+```sh
+vimos doctor
+```
 
-| Key (AeroSpace) | Does |
-|---|---|
-| `alt-;` | Label everything clickable in the focused window. Type a label to click it (letters you've typed dim). `Shift` on the last letter right-clicks. `Esc` or `alt-;` again cancels. |
-| `alt-.` | Scroll mode on the focused pane (yellow outline). `j`/`k` move one row (arrow keys), `h`/`l` left/right, `d`/`u` half page, `gg`/`G` top/bottom, `Tab` next pane, `Esc` or `i` to leave. |
-| `/` (in scroll mode) | nvim-like search of what's in view in the pane: type to outline matches (smartcase), `Enter` selects the current one, `n`/`N` next/previous, `Esc` clears. |
-| `alt-/` | Grid: `q w e` / `a s d` / `z x c` zoom into a third of the window, `Backspace` zooms out, `Space` clicks the centre (`Shift+Space` right-clicks), `Esc` cancels. For things with no labels. |
+Make sure `~/.local/bin` is on your `PATH`.
 
-Hint and grid modes close after 10 s without a key. Any mouse click or app switch ends a mode.
-Key combos with `Cmd`, `Ctrl` or `Option` pass through to the app while a mode is open.
+### Signing: with or without an Apple developer certificate
+
+macOS ties the Accessibility permission to the app's code signature.
+
+- **With an Apple Development certificate** (free with an Apple ID in Xcode → Settings →
+  Accounts), the script signs with it by default. Rebuilds keep the permission.
+- **Without one**, sign ad hoc:
+
+  ```sh
+  VIMOS_SIGN_IDENTITY=- ./scripts/install-macos.sh
+  ```
+
+  This works, but every rebuild gets a new signature, so macOS forgets the permission.
+  After each reinstall, remove Vimos from the Accessibility list with `−`, then add it
+  again (or toggle it off and on).
+
+To use a different certificate, set `VIMOS_SIGN_IDENTITY` to its name as shown by
+`security find-identity -v -p codesigning`.
+
+### Updating
+
+```sh
+git pull && ./scripts/install-macos.sh
+```
+
+## Hotkeys
+
+Bind `vimos hint`, `vimos scroll` and `vimos grid` to keys. The examples use
+`Option-;`, `Option-.` and `Option-/`.
+
+**AeroSpace** (`~/.aerospace.toml`, under `[mode.main.binding]`):
+
+```toml
+alt-semicolon = 'exec-and-forget ~/.local/bin/vimos hint'
+alt-period = 'exec-and-forget ~/.local/bin/vimos scroll'
+alt-slash = 'exec-and-forget ~/.local/bin/vimos grid'
+```
+
+**skhd** (`~/.skhdrc`):
+
+```
+alt - 0x29 : ~/.local/bin/vimos hint
+alt - 0x2F : ~/.local/bin/vimos scroll
+alt - 0x2C : ~/.local/bin/vimos grid
+```
+
+**Hammerspoon** (`~/.hammerspoon/init.lua`):
+
+```lua
+local vimos = os.getenv("HOME") .. "/.local/bin/vimos"
+for key, cmd in pairs({ [";"] = "hint", ["."] = "scroll", ["/"] = "grid" }) do
+  hs.hotkey.bind({ "alt" }, key, function() hs.task.new(vimos, nil, { cmd }):start() end)
+end
+```
+
+Each command returns in a few milliseconds: it only tells the running daemon what to do.
 
 ## Config
 
-`~/.config/vimos/config.toml` (optional; `vimos reload` after editing):
+Optional. Create `~/.config/vimos/config.toml`, then run `vimos reload`:
 
 ```toml
 [hint]
-alphabet = "asdfghjkl"
+alphabet = "asdfghjkl"   # letters used for labels, home row by default
 font_size = 13
 
+# Per app, keyed by bundle id: "click" sends a real mouse click instead of an
+# accessibility press. Try it for apps where a label does nothing.
 [apps."com.tinyspeck.slackmacgap"]
-prefer = "click"   # synthesize clicks instead of accessibility presses
+prefer = "click"
 ```
 
-## Debug
+A missing or broken config falls back to defaults; `vimos doctor` shows any warnings.
+
+## Troubleshooting
+
+- **Nothing happens when I press the key.** Run `vimos doctor`. If the daemon isn't
+  running, check `~/Library/Logs/vimos.log`: it says when it's waiting for Accessibility
+  permission. Then check that your hotkey tool runs `~/.local/bin/vimos hint`; try the
+  command in a terminal.
+- **An app shows no labels, or a label does nothing.** See what vimos can find there:
+  `vimos dump --pid $(pgrep -x AppName)`. If elements are listed but clicking does
+  nothing, add `prefer = "click"` for that app (see [Config](#config)). Some apps expose
+  nothing at all; use `vimos grid` there.
+- **Electron apps (Slack, Discord, VS Code) start with few labels.** vimos switches on
+  their accessibility support, and it takes effect the next time the app is brought to
+  the front. Switch away and back once.
+- **The keyboard feels stuck.** Press `Esc` or click the mouse. As a last resort:
+  `launchctl kickstart -k gui/$(id -u)/local.vimos`.
+
+Debug tools:
 
 - `vimos dump 3`: waits 3 s (switch to an app), then prints what vimos can label there.
 - `vimos dump --pid PID`: the same for any running app, without switching to it.
 - `VIMOS_PROFILE=1 vimos dump …`: adds scan time, node count and roles seen.
 - `VIMOS_TREE=1 vimos dump …`: the whole accessibility tree (role, subrole, frame, actions).
-- `VIMOS_SEARCH=1 vimos dump …`: what `/` search would find in each pane, and how long it takes.
+- `VIMOS_SEARCH=1 vimos dump …`: what `/` search finds in each pane, and how long it takes.
+
+## Uninstall
+
+```sh
+launchctl bootout gui/$(id -u)/local.vimos
+rm -rf ~/Applications/Vimos.app ~/Library/LaunchAgents/local.vimos.plist ~/.local/bin/vimos
+rm -rf ~/.config/vimos ~/Library/Caches/vimos ~/Library/Logs/vimos.log
+```
+
+Then remove Vimos from System Settings → Privacy & Security → Accessibility.
+
+## Limitations
+
+- macOS only for now.
+- Keys assume a US keyboard layout.
+- `/` search covers what's in view in a pane, not rows scrolled out of view.
+- Some apps report no scrollable panes (Messages), so scroll mode has nothing to work on
+  there; hints and the grid still work.
+- A few apps answer accessibility queries slowly (Messages takes about 0.2 s), so labels
+  appear with a short delay.
+
+## How it works
+
+A small daemon (`vimos daemon`, started by the LaunchAgent) owns the Accessibility
+permission. The `vimos hint|scroll|grid` commands send one line to it over a Unix socket.
+To label a window it walks that window's accessibility tree, keeps what can be pressed and
+is visible, and draws labels on a transparent, click-through panel that never takes
+focus. While a mode is open, an event tap takes plain key presses and hands them to the
+mode; clicks are real mouse events or accessibility presses.
+
+The logic (labels, modes, search, grid) lives in an OS-independent core with its own
+tests; the macOS backend implements a small platform interface that a Linux or Windows
+backend can implement later.
+
+```
+crates/core      labels, hint/scroll/search/grid state machines, config
+crates/platform  the interface each OS backend implements
+crates/macos     macOS backend: accessibility scan, overlay, event tap, input
+crates/vimos     the daemon, the CLI and the controller that ties them together
+```
+
+Design notes: [docs/superpowers/specs/2026-11-27-vimos-design.md](docs/superpowers/specs/2026-11-27-vimos-design.md).
+
+## Development
+
+```sh
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+./scripts/install-macos.sh   # rebuild, re-sign and restart the daemon
+```
