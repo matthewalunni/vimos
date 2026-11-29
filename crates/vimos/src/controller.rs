@@ -156,7 +156,7 @@ impl<P: Platform> Controller<P> {
         let window = self.platform.focused_window()?;
         let areas = self.platform.scroll_areas(&window)?;
         let focused = self.platform.focused_scroll_area(&window);
-        // Some apps (Messages) report no scroll areas; scroll the whole window instead.
+        // No panes of any kind: scroll the whole window instead.
         let (mut mode, outcome) =
             if areas.is_empty() { ScrollMode::window(window.frame) } else { ScrollMode::new(areas, focused, &self.config.alphabet()) };
         mode.set_line(self.config.scroll.line);

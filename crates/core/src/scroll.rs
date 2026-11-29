@@ -38,8 +38,8 @@ pub fn uncover_sidebars(frames: &[Rect]) -> Vec<Rect> {
         .collect()
 }
 
-/// The stand-in pane for an app that reports no scroll areas (Messages): the whole
-/// focused window, scrolled with wheel events at its centre.
+/// The stand-in pane for an app with no panes of any kind: the whole focused window,
+/// scrolled with wheel events at its centre.
 pub const WINDOW_AREA: ScrollAreaId = ScrollAreaId(u64::MAX);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
