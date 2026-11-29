@@ -4,7 +4,8 @@ use std::path::Path;
 
 const DEFAULT_ALPHABET: &str = "asdfghjkl";
 const DEFAULT_FONT_SIZE: f64 = 13.0;
-const DEFAULT_LINE: f64 = 40.0;
+/// How far `j`/`k`/`h`/`l` scroll in a pane only the wheel moves (`scroll.line`).
+pub const DEFAULT_LINE: f64 = 40.0;
 
 /// How to activate a hinted element in a given app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Default)]

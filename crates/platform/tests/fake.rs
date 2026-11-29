@@ -41,7 +41,7 @@ impl Platform for FakePlatform {
         ])
     }
     fn scroll_areas(&self, _: &WindowInfo) -> Result<Vec<ScrollArea>> {
-        Ok(vec![ScrollArea { id: ScrollAreaId(1), frame: WINDOW }])
+        Ok(vec![ScrollArea { id: ScrollAreaId(1), frame: WINDOW, wheel_only: false }])
     }
     fn focused_scroll_area(&self, _: &WindowInfo) -> Option<ScrollAreaId> {
         None

@@ -245,8 +245,12 @@ Then remove Vimos from System Settings → Privacy & Security → Accessibility.
 - macOS only for now.
 - Keys assume a US keyboard layout.
 - `/` search covers what's in view in a pane, not rows scrolled out of view.
-- Some apps report no scrollable panes (Messages), so scroll mode has nothing to work on
-  there; hints and the grid still work.
+- Catalyst apps (Messages) have no ordinary scroll panes. vimos finds their panes another
+  way, the conversation list and the chat in Messages, and scrolls them with the mouse
+  wheel: `j`/`k` by `scroll.line` (40 pt), `d`/`u` half a page, `gg`/`G` to the ends, `Tab`
+  to the other pane. It starts on the pane holding the focused field, so the chat while
+  you're typing. `/` search doesn't work there. An app with no panes at all gets the whole
+  window scrolled at its centre the same way.
 - A few apps answer accessibility queries slowly (Messages takes about 0.2 s), so labels
   appear with a short delay.
 

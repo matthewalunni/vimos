@@ -156,10 +156,14 @@ impl<P: Platform> Controller<P> {
         let window = self.platform.focused_window()?;
         let areas = self.platform.scroll_areas(&window)?;
         let focused = self.platform.focused_scroll_area(&window);
-        let (mode, outcome) = ScrollMode::new(areas.clone(), focused, &self.config.alphabet());
+        // No panes of any kind: scroll the whole window instead.
+        let (mut mode, outcome) =
+            if areas.is_empty() { ScrollMode::window(window.frame) } else { ScrollMode::new(areas, focused, &self.config.alphabet()) };
+        mode.set_line(self.config.scroll.line);
         if outcome == ScrollOutcome::Exit {
             return Ok(());
         }
+        let areas = mode.areas().to_vec();
         self.mode = Mode::Scroll { mode, areas, active: None, search: None };
         self.apply_scroll(outcome);
         self.platform.key_capture().start(self.boxed_sink())?;
@@ -265,7 +269,8 @@ impl<P: Platform> Controller<P> {
                 }
                 match area_of(area) {
                     Some(a) => {
-                        let focused = if newly { self.platform.focus_area(&a) } else { Ok(()) };
+                        // A wheel-only pane is left unfocused, so typing still goes where it did.
+                        let focused = if newly && !a.wheel_only { self.platform.focus_area(&a) } else { Ok(()) };
                         self.platform.overlay().show_outline(a.frame);
                         focused
                     }

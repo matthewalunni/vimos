@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 use vimos::controller::{Command, Controller};
-use vimos_core::{Action, Arrow, Config, Edge, Element, ElementId, Key, Prefer, Rect, Role, ScrollArea, ScrollAreaId, SearchItem};
+use vimos_core::{Action, Arrow, Config, Edge, Element, ElementId, Key, Prefer, Rect, Role, ScrollArea, ScrollAreaId, SearchItem, WINDOW_AREA};
 use vimos_platform::{CaptureEvent, KeyCapture, Overlay, Platform, Result, WindowInfo};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -36,7 +36,7 @@ impl Fake {
         let elements = (0..n)
             .map(|i| Element { id: ElementId(i), role: Role::Button, frame: Rect { x: 10., y: 10. + i as f64 * 30., w: 100. - i as f64, h: 20. }, pressable: true })
             .collect();
-        Fake { elements, areas: vec![ScrollArea { id: ScrollAreaId(7), frame: Rect { x: 0., y: 0., w: 800., h: 600. } }], ..Default::default() }
+        Fake { elements, areas: vec![ScrollArea { id: ScrollAreaId(7), frame: Rect { x: 0., y: 0., w: 800., h: 600. }, wheel_only: false }], ..Default::default() }
     }
     fn rec(&self, r: Rec) {
         self.log.borrow_mut().push(r);
@@ -306,6 +306,35 @@ fn grid_idle_timer_applies() {
 }
 
 #[test]
+fn scroll_without_panes_falls_back_to_the_window() {
+    let mut c = controller(Fake::default(), "");
+    c.command(Command::Scroll);
+    assert!(c.is_active());
+    assert_eq!(log(&c), [Rec::Outline(WIN), Rec::Start], "outlines the window and focuses nothing");
+    c.on_event(ch('j'));
+    c.on_event(ch('u'));
+    assert_eq!(log(&c)[2..], [Rec::Scroll(WINDOW_AREA, 0., 40.), Rec::Scroll(WINDOW_AREA, 0., -400.)], "j scrolls the wheel, no arrow key");
+}
+
+#[test]
+fn wheel_only_pane_is_not_focused() {
+    let chat = ScrollArea { id: ScrollAreaId(3), frame: Rect { x: 300., y: 0., w: 700., h: 800. }, wheel_only: true };
+    let mut c = controller(Fake { areas: vec![chat.clone()], ..Default::default() }, "");
+    c.command(Command::Scroll);
+    assert_eq!(log(&c), [Rec::Outline(chat.frame), Rec::Start], "typing must still reach the compose field");
+    c.on_event(ch('k'));
+    assert_eq!(log(&c)[2], Rec::Scroll(ScrollAreaId(3), 0., -40.));
+}
+
+#[test]
+fn wheel_only_line_comes_from_config() {
+    let mut c = controller(Fake::default(), "[scroll]\nline = 25");
+    c.command(Command::Scroll);
+    c.on_event(ch('j'));
+    assert_eq!(log(&c).last(), Some(&Rec::Scroll(WINDOW_AREA, 0., 25.)));
+}
+
+#[test]
 fn scroll_esc_exits() {
     let mut c = controller(Fake::with_buttons(0), "");
     c.command(Command::Scroll);
@@ -348,7 +377,7 @@ fn shifted_letters_reach_the_search_query() {
 #[test]
 fn tab_to_another_pane_drops_the_search() {
     let mut fake = Fake::with_buttons(0);
-    fake.areas.push(ScrollArea { id: ScrollAreaId(8), frame: Rect { x: 800., y: 0., w: 200., h: 600. } });
+    fake.areas.push(ScrollArea { id: ScrollAreaId(8), frame: Rect { x: 800., y: 0., w: 200., h: 600. }, wheel_only: false });
     let mut c = controller(fake, "");
     c.command(Command::Scroll);
     for k in ['/', 'd'] {
