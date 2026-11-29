@@ -78,6 +78,17 @@ fn dump(args: &[String]) -> i32 {
         Some(p) => platform.window_of_pid(p),
         None => platform.focused_window(),
     };
+    if std::env::var_os("VIMOS_SEARCH").is_some()
+        && let Ok(w) = target()
+    {
+        let areas = platform.scroll_areas(&w).unwrap_or_default();
+        for a in &areas {
+            let t = Instant::now();
+            let items = platform.search_items(a).unwrap_or_default();
+            println!("area {:?}: {} search items in {} ms", a.frame, items.len(), t.elapsed().as_millis());
+        }
+        return 0;
+    }
     if std::env::var_os("VIMOS_TREE").is_some() && target().is_ok() {
         for line in platform.tree(2000) {
             println!("{line}");

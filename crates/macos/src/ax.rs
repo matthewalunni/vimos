@@ -283,24 +283,31 @@ fn own_text(v: &[Option<CFType>]) -> Option<String> {
     v.iter().flatten().filter_map(string).map(|t| t.trim().to_string()).find(|t| !t.is_empty())
 }
 
-/// All the text under `node` (a table row), joined with spaces.
-fn subtree_text(node: &CFType, names: &CFArray<CFString>) -> String {
-    let mut parts = Vec::new();
+/// A table row's name: the first text found under it (its first column), depth-first.
+/// Reading every cell of every row is what made search slow.
+fn row_text(node: &CFType, names: &CFArray<CFString>) -> String {
     let mut stack = vec![(node.clone(), 0usize)];
+    let mut visited = 0;
     while let Some((n, depth)) = stack.pop() {
-        if depth > 8 || parts.len() > 40 {
-            continue;
+        visited += 1;
+        if depth > 4 || visited > 12 {
+            break;
         }
         let v = attrs(&n, names);
-        if let Some(t) = own_text(&v[1..4]) {
-            parts.push(t);
+        if depth > 0
+            && let Some(t) = own_text(&v[1..4])
+        {
+            return t;
         }
         if let Some(kids) = &v[4] {
-            stack.extend(items(kids).into_iter().map(|k| (k, depth + 1)));
+            stack.extend(items(kids).into_iter().rev().map(|k| (k, depth + 1)));
         }
     }
-    parts.join(" ")
+    String::new()
 }
+
+/// Search gives up after this long so the main thread (and key capture) never stalls.
+const SEARCH_BUDGET: std::time::Duration = std::time::Duration::from_millis(400);
 
 pub struct Searchable {
     pub element: CFType,
@@ -308,15 +315,20 @@ pub struct Searchable {
     pub frame: Option<Rect>,
 }
 
-/// Everything with text under `area`, in document order, including rows scrolled out of
-/// view. A table row is one item holding all its cells' text.
+/// Everything with text in view under `area`, in document order. A table row is one item
+/// named by its first column; only a table's visible rows are read, and the whole walk is
+/// capped at `SEARCH_BUDGET`.
 pub fn search_items(area: &CFType) -> Vec<Searchable> {
+    let started = std::time::Instant::now();
     let names = CFArray::from_CFTypes(&["AXRole", "AXTitle", "AXValue", "AXDescription", "AXChildren", "AXPosition", "AXSize"].map(CFString::new));
     let mut out = Vec::new();
     let mut stack = vec![(area.clone(), 0usize)];
     let mut nodes = 0;
     while let Some((node, depth)) = stack.pop() {
-        if nodes >= MAX_NODES || depth > MAX_DEPTH {
+        if nodes >= MAX_NODES || started.elapsed() > SEARCH_BUDGET {
+            break;
+        }
+        if depth > MAX_DEPTH {
             continue;
         }
         nodes += 1;
@@ -324,7 +336,7 @@ pub fn search_items(area: &CFType) -> Vec<Searchable> {
         let role = v[0].as_ref().and_then(string).unwrap_or_default();
         let frame = rect_from(v[5].as_ref(), v[6].as_ref());
         if role == "AXRow" {
-            let text = subtree_text(&node, &names);
+            let text = row_text(&node, &names);
             if !text.is_empty() {
                 out.push(Searchable { element: node, text, frame });
             }
@@ -333,10 +345,14 @@ pub fn search_items(area: &CFType) -> Vec<Searchable> {
         if let Some(text) = own_text(&v[1..4]) {
             out.push(Searchable { element: node.clone(), text, frame });
         }
-        if let Some(kids) = &v[4] {
-            // Reverse so popping visits children in document order.
-            stack.extend(items(kids).into_iter().rev().map(|k| (k, depth + 1)));
-        }
+        let all = v[4].as_ref().map(items).unwrap_or_default();
+        let kids = if matches!(role.as_str(), "AXOutline" | "AXTable") {
+            pick_children(attr(&node, "AXVisibleRows").map(|r| items(&r)), None, all)
+        } else {
+            all
+        };
+        // Reverse so popping visits children in document order.
+        stack.extend(kids.into_iter().rev().map(|k| (k, depth + 1)));
     }
     out
 }

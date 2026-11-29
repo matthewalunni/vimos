@@ -27,10 +27,13 @@ Stop it with `launchctl bootout gui/$(id -u)/local.vimos`.
 
 | Key (AeroSpace) | Does |
 |---|---|
-| `alt-;` | Label everything clickable in the focused window. Type a label to click it. `Shift` on the last letter right-clicks. `Esc` cancels. Press `alt-;` again to close. |
-| `alt-.` | Scroll mode: `j`/`k` line, `d`/`u` half page, `gg`/`G` top/bottom, `h`/`l` sideways, `Tab` next pane, `Esc` or `i` to leave. |
+| `alt-;` | Label everything clickable in the focused window. Type a label to click it (letters you've typed dim). `Shift` on the last letter right-clicks. `Esc` or `alt-;` again cancels. |
+| `alt-.` | Scroll mode on the focused pane (yellow outline). `j`/`k` move one row (arrow keys), `h`/`l` left/right, `d`/`u` half page, `gg`/`G` top/bottom, `Tab` next pane, `Esc` or `i` to leave. |
+| `/` (in scroll mode) | nvim-like search of what's in view in the pane: type to outline matches (smartcase), `Enter` selects the current one, `n`/`N` next/previous, `Esc` clears. |
+| `alt-/` | Grid: `q w e` / `a s d` / `z x c` zoom into a third of the window, `Backspace` zooms out, `Space` clicks the centre (`Shift+Space` right-clicks), `Esc` cancels. For things with no labels. |
 
-Hint mode closes itself after 10 s without a key. Any mouse click or app switch ends either mode.
+Hint and grid modes close after 10 s without a key. Any mouse click or app switch ends a mode.
+Key combos with `Cmd`, `Ctrl` or `Option` pass through to the app while a mode is open.
 
 ## Config
 
@@ -40,9 +43,6 @@ Hint mode closes itself after 10 s without a key. Any mouse click or app switch 
 [hint]
 alphabet = "asdfghjkl"
 font_size = 13
-
-[scroll]
-line = 40
 
 [apps."com.tinyspeck.slackmacgap"]
 prefer = "click"   # synthesize clicks instead of accessibility presses
@@ -54,3 +54,4 @@ prefer = "click"   # synthesize clicks instead of accessibility presses
 - `vimos dump --pid PID`: the same for any running app, without switching to it.
 - `VIMOS_PROFILE=1 vimos dump …`: adds scan time, node count and roles seen.
 - `VIMOS_TREE=1 vimos dump …`: the whole accessibility tree (role, subrole, frame, actions).
+- `VIMOS_SEARCH=1 vimos dump …`: what `/` search would find in each pane, and how long it takes.
