@@ -1,0 +1,195 @@
+use std::cell::RefCell;
+use std::sync::Arc;
+use vimos::controller::{Command, Controller};
+use vimos_core::{Action, Config, Edge, Element, ElementId, Key, Prefer, Rect, Role, ScrollArea, ScrollAreaId};
+use vimos_platform::{CaptureEvent, KeyCapture, Overlay, Platform, Result, WindowInfo};
+
+#[derive(Debug, Clone, PartialEq)]
+enum Rec {
+    Labels(Vec<String>),
+    Outline(Rect),
+    Hide,
+    Start,
+    Stop,
+    Perform(ElementId, Action, Prefer),
+    Scroll(ScrollAreaId, f64, f64),
+    ScrollTo(ScrollAreaId, Edge),
+}
+
+const WIN: Rect = Rect { x: 0., y: 0., w: 1000., h: 800. };
+
+#[derive(Default)]
+struct Fake {
+    log: RefCell<Vec<Rec>>,
+    elements: Vec<Element>,
+    areas: Vec<ScrollArea>,
+}
+
+impl Fake {
+    fn with_buttons(n: u64) -> Fake {
+        let elements = (0..n)
+            .map(|i| Element { id: ElementId(i), role: Role::Button, frame: Rect { x: 10., y: 10. + i as f64 * 30., w: 100. - i as f64, h: 20. }, pressable: true })
+            .collect();
+        Fake { elements, areas: vec![ScrollArea { id: ScrollAreaId(7), frame: Rect { x: 0., y: 0., w: 800., h: 600. } }], ..Default::default() }
+    }
+    fn rec(&self, r: Rec) {
+        self.log.borrow_mut().push(r);
+    }
+}
+
+impl Overlay for Fake {
+    fn show_labels(&self, labels: &[(Rect, String)], _typed: &str) {
+        self.rec(Rec::Labels(labels.iter().map(|(_, l)| l.clone()).collect()));
+    }
+    fn show_outline(&self, frame: Rect) {
+        self.rec(Rec::Outline(frame));
+    }
+    fn hide(&self) {
+        self.rec(Rec::Hide);
+    }
+}
+
+impl KeyCapture for Fake {
+    fn start(&self, _: Box<dyn FnMut(CaptureEvent) + Send>) -> Result<()> {
+        self.rec(Rec::Start);
+        Ok(())
+    }
+    fn stop(&self) {
+        self.rec(Rec::Stop);
+    }
+}
+
+impl Platform for Fake {
+    fn focused_window(&self) -> Result<WindowInfo> {
+        Ok(WindowInfo { app_id: "com.tinyspeck.slackmacgap".into(), frame: WIN })
+    }
+    fn actionable_elements(&self, _: &WindowInfo) -> Result<Vec<Element>> {
+        Ok(self.elements.clone())
+    }
+    fn scroll_areas(&self, _: &WindowInfo) -> Result<Vec<ScrollArea>> {
+        Ok(self.areas.clone())
+    }
+    fn focused_scroll_area(&self, _: &WindowInfo) -> Option<ScrollAreaId> {
+        None
+    }
+    fn perform(&self, _: &WindowInfo, e: &Element, a: Action, p: Prefer) -> Result<()> {
+        self.rec(Rec::Perform(e.id, a, p));
+        Ok(())
+    }
+    fn scroll(&self, area: &ScrollArea, dx: f64, dy: f64) -> Result<()> {
+        self.rec(Rec::Scroll(area.id, dx, dy));
+        Ok(())
+    }
+    fn scroll_to(&self, area: &ScrollArea, edge: Edge) -> Result<()> {
+        self.rec(Rec::ScrollTo(area.id, edge));
+        Ok(())
+    }
+    fn overlay(&self) -> &dyn Overlay {
+        self
+    }
+    fn key_capture(&self) -> &dyn KeyCapture {
+        self
+    }
+}
+
+fn controller(fake: Fake, config_text: &str) -> Controller<Fake> {
+    let (config, _) = Config::parse(config_text);
+    Controller::new(fake, config, Arc::new(|_| {}))
+}
+fn ch(c: char) -> CaptureEvent {
+    CaptureEvent::Key(Key::Char { c, shift: false })
+}
+fn log(c: &Controller<Fake>) -> Vec<Rec> {
+    c.platform().log.borrow().clone()
+}
+
+#[test]
+fn hint_shows_labels_and_starts_capture() {
+    let mut c = controller(Fake::with_buttons(2), "");
+    c.command(Command::Hint);
+    assert_eq!(log(&c), vec![Rec::Labels(vec!["a".into(), "s".into()]), Rec::Start]);
+}
+
+#[test]
+fn typing_label_performs_after_releasing_keys() {
+    let mut c = controller(Fake::with_buttons(2), "[apps.\"com.tinyspeck.slackmacgap\"]\nprefer = \"click\"");
+    c.command(Command::Hint);
+    c.on_event(ch('s'));
+    assert_eq!(log(&c)[2..], [Rec::Stop, Rec::Hide, Rec::Perform(ElementId(1), Action::Activate, Prefer::Click)]);
+    assert_eq!(c.hint_idle_generation(), None);
+}
+
+#[test]
+fn partial_label_redraws_narrowed() {
+    let mut c = controller(Fake::with_buttons(12), "");
+    c.command(Command::Hint);
+    let before = log(&c).len();
+    c.on_event(ch('a'));
+    let Rec::Labels(shown) = &log(&c)[before] else { panic!("expected redraw") };
+    assert!(!shown.is_empty() && shown.iter().all(|l| l.starts_with('a')));
+}
+
+#[test]
+fn no_elements_does_nothing() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Hint);
+    assert!(log(&c).is_empty());
+    assert_eq!(c.hint_idle_generation(), None);
+}
+
+#[test]
+fn second_command_toggles_mode_off() {
+    let mut c = controller(Fake::with_buttons(2), "");
+    c.command(Command::Hint);
+    c.command(Command::Hint);
+    assert_eq!(log(&c)[2..], [Rec::Stop, Rec::Hide]);
+    c.command(Command::Scroll);
+    assert_eq!(log(&c)[4..], [Rec::Outline(Rect { x: 0., y: 0., w: 800., h: 600. }), Rec::Start]);
+}
+
+#[test]
+fn interruption_ends_mode_and_releases_keys() {
+    let mut c = controller(Fake::with_buttons(2), "");
+    c.command(Command::Scroll);
+    c.on_event(CaptureEvent::MouseDown);
+    assert_eq!(log(&c)[2..], [Rec::Stop, Rec::Hide]);
+    c.on_event(ch('j'));
+    assert_eq!(log(&c).len(), 4, "keys after the mode ended must do nothing");
+}
+
+#[test]
+fn stale_idle_check_is_ignored() {
+    let mut c = controller(Fake::with_buttons(12), "");
+    c.command(Command::Hint);
+    let g = c.hint_idle_generation().unwrap();
+    c.on_event(ch('a'));
+    c.on_idle(g);
+    assert!(c.hint_idle_generation().is_some());
+    assert!(!log(&c).contains(&Rec::Hide));
+}
+
+#[test]
+fn current_idle_check_cancels_hint() {
+    let mut c = controller(Fake::with_buttons(2), "");
+    c.command(Command::Hint);
+    let g = c.hint_idle_generation().unwrap();
+    c.on_idle(g);
+    assert_eq!(log(&c)[2..], [Rec::Stop, Rec::Hide]);
+}
+
+#[test]
+fn scroll_j_scrolls_active_area_by_line() {
+    let mut c = controller(Fake::with_buttons(0), "[scroll]\nline = 25");
+    c.command(Command::Scroll);
+    c.on_event(ch('j'));
+    assert_eq!(log(&c)[2], Rec::Scroll(ScrollAreaId(7), 0., 25.));
+    assert_eq!(c.hint_idle_generation(), None, "scroll mode has no idle timeout");
+}
+
+#[test]
+fn scroll_esc_exits() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Scroll);
+    c.on_event(CaptureEvent::Key(Key::Esc));
+    assert_eq!(log(&c)[2..], [Rec::Stop, Rec::Hide]);
+}

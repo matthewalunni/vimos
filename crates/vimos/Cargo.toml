@@ -1,0 +1,9 @@
+[package]
+name = "vimos"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+vimos-core = { path = "../core" }
+vimos-platform = { path = "../platform" }
