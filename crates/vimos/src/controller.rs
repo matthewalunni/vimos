@@ -112,7 +112,15 @@ impl<P: Platform> Controller<P> {
                         Key::Esc => self.apply_search(SearchOutcome::Cleared),
                         _ => {
                             let outcome = mode.on_key(key);
+                            let moves_view = matches!(
+                                outcome,
+                                ScrollOutcome::Arrow { .. } | ScrollOutcome::Scroll { .. } | ScrollOutcome::ScrollTo { .. }
+                            );
                             self.apply_scroll(outcome);
+                            if moves_view {
+                                // The match outline would stay where the row used to be.
+                                self.redraw_scroll_outline();
+                            }
                         }
                     },
                     None => {
@@ -236,7 +244,7 @@ impl<P: Platform> Controller<P> {
     }
 
     fn apply_scroll(&mut self, outcome: ScrollOutcome) {
-        let Mode::Scroll { areas, active, .. } = &mut self.mode else { return };
+        let Mode::Scroll { areas, active, search, .. } = &mut self.mode else { return };
         let area_of = |id: ScrollAreaId| areas.iter().find(|a| a.id == id).cloned();
         let result = match outcome {
             ScrollOutcome::Picking { labels, typed } => {
@@ -251,6 +259,10 @@ impl<P: Platform> Controller<P> {
             ScrollOutcome::Active { area } => {
                 let newly = *active != Some(area);
                 *active = Some(area);
+                if newly {
+                    // A search belongs to the pane it was made in.
+                    *search = None;
+                }
                 match area_of(area) {
                     Some(a) => {
                         let focused = if newly { self.platform.focus_area(&a) } else { Ok(()) };
@@ -285,6 +297,14 @@ impl<P: Platform> Controller<P> {
         if let Err(e) = result {
             eprintln!("vimos: {e}");
             self.end();
+        }
+    }
+
+    fn redraw_scroll_outline(&mut self) {
+        if let Mode::Scroll { areas, active: Some(id), .. } = &self.mode
+            && let Some(a) = areas.iter().find(|a| a.id == *id)
+        {
+            self.platform.overlay().show_outline(a.frame);
         }
     }
 

@@ -290,8 +290,11 @@ fn row_text(node: &CFType, names: &CFArray<CFString>) -> String {
     let mut visited = 0;
     while let Some((n, depth)) = stack.pop() {
         visited += 1;
-        if depth > 4 || visited > 12 {
+        if visited > 12 {
             break;
+        }
+        if depth > 4 {
+            continue;
         }
         let v = attrs(&n, names);
         if depth > 0
@@ -342,7 +345,13 @@ pub fn search_items(area: &CFType) -> Vec<Searchable> {
             }
             continue;
         }
-        if let Some(text) = own_text(&v[1..4]) {
+        // The pane and its list containers describe themselves ("list view"); they aren't
+        // things to find.
+        const CONTAINERS: [&str; 6] = ["AXScrollArea", "AXOutline", "AXTable", "AXList", "AXGroup", "AXSplitGroup"];
+        if depth > 0
+            && !CONTAINERS.contains(&role.as_str())
+            && let Some(text) = own_text(&v[1..4])
+        {
             out.push(Searchable { element: node.clone(), text, frame });
         }
         let all = v[4].as_ref().map(items).unwrap_or_default();

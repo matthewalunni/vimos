@@ -352,3 +352,10 @@ The Slack numbers still need to be checked on a machine with Slack.**
 
 ### Grid mode (`alt-/`)
 - The focused window splits into a 3×3 grid lettered `q w e` / `a s d` / `z x c`. Each key zooms into that cell with a fresh 3×3; `Backspace` zooms back out. `Space` clicks the current cell's centre, `Shift+Space` right-clicks, `Esc` cancels. Same 10 s idle timeout as hint mode.
+
+**Search ruling (2026-11-28, after live testing):** reading every row of a large Finder folder
+(853 rows, collapsed subfolders included) took 26 s on the main thread, long enough for macOS to
+disable key capture so keys leaked to Finder. Search therefore reads only what's in view: a
+table's visible rows, each by its first text (its name column), with a 400 ms budget. `n`/`N`
+wrap within those matches. Searching rows out of view needs a background scan and is a
+follow-up.

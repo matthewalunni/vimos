@@ -15,6 +15,7 @@ pub fn center(r: Rect) -> CGPoint {
 
 fn post_mouse(kind: CGEventType, at: CGPoint, button: CGMouseButton) {
     if let Some(e) = source().and_then(|s| CGEvent::new_mouse_event(s, kind, at, button).ok()) {
+        e.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, MARKER);
         e.post(CGEventTapLocation::HID);
     }
 }

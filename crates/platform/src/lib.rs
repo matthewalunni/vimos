@@ -86,7 +86,8 @@ pub trait Platform {
     fn send_arrow(&self, arrow: Arrow) -> Result<()>;
     /// Gives `area` keyboard focus so arrow keys reach it.
     fn focus_area(&self, area: &ScrollArea) -> Result<()>;
-    /// Everything searchable in `area`, in document order, including rows out of view.
+    /// Everything searchable in view in `area`, in document order (visible table rows by
+    /// name, bounded in time; see the spec's search ruling).
     fn search_items(&self, area: &ScrollArea) -> Result<Vec<SearchItem>>;
     /// Scrolls search item `id` into view and selects it; returns its new frame.
     fn reveal(&self, id: u64) -> Result<Option<Rect>>;

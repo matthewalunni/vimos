@@ -256,7 +256,9 @@ fn n_after_search_goes_to_next_match() {
     c.on_event(CaptureEvent::Key(Key::Char { c: 'n', shift: true }));
     assert_eq!(log(&c).iter().filter(|r| **r == Rec::Reveal(0)).count(), 2);
     c.on_event(ch('j'));
-    assert_eq!(log(&c).last(), Some(&Rec::Arrow(Arrow::Down)), "other keys still scroll");
+    let l = log(&c);
+    assert_eq!(l[l.len() - 2], Rec::Arrow(Arrow::Down), "other keys still scroll");
+    assert!(matches!(l[l.len() - 1], Rec::Outline(_)));
 }
 
 #[test]
@@ -330,4 +332,43 @@ fn is_active_tracks_modes() {
     assert!(c.is_active());
     c.on_event(CaptureEvent::Key(Key::Esc));
     assert!(!c.is_active());
+}
+
+#[test]
+fn shifted_letters_reach_the_search_query() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Scroll);
+    c.on_event(ch('/'));
+    c.on_event(CaptureEvent::Key(Key::Char { c: 'd', shift: true }));
+    c.on_event(ch('o'));
+    // "Do" is case-sensitive (smartcase): Downloads and Documents, not "down".
+    assert_eq!(log(&c).last(), Some(&Rec::Search("/Do".into(), 2, Some(Rect { x: 0., y: 0., w: 100., h: 20. }))));
+}
+
+#[test]
+fn tab_to_another_pane_drops_the_search() {
+    let mut fake = Fake::with_buttons(0);
+    fake.areas.push(ScrollArea { id: ScrollAreaId(8), frame: Rect { x: 800., y: 0., w: 200., h: 600. } });
+    let mut c = controller(fake, "");
+    c.command(Command::Scroll);
+    for k in ['/', 'd'] {
+        c.on_event(ch(k));
+    }
+    c.on_event(CaptureEvent::Key(Key::Enter));
+    c.on_event(CaptureEvent::Key(Key::Tab));
+    let before = log(&c).len();
+    c.on_event(ch('n'));
+    assert!(!log(&c)[before..].iter().any(|r| matches!(r, Rec::Reveal(_))), "n must not jump in the pane we left");
+}
+
+#[test]
+fn scrolling_after_a_jump_drops_the_stale_match_outline() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Scroll);
+    for k in ['/', 'd'] {
+        c.on_event(ch(k));
+    }
+    c.on_event(CaptureEvent::Key(Key::Enter));
+    c.on_event(ch('d'));
+    assert!(matches!(log(&c).last(), Some(Rec::Outline(_))));
 }

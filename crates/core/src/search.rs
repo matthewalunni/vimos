@@ -1,5 +1,5 @@
 //! nvim-like search over a pane's items: type to narrow, Enter to jump, n/N to cycle.
-use crate::{Key, Rect};
+use crate::{Key, Rect, typed_char};
 
 /// Something searchable in a pane, in document order. `id` is the backend's handle.
 #[derive(Clone, Debug, PartialEq)]
@@ -76,8 +76,8 @@ impl Search {
                 self.refresh();
                 self.prompt()
             }
-            Key::Char { c, .. } => {
-                self.query.push(c);
+            Key::Char { c, shift } => {
+                self.query.push(typed_char(c, shift));
                 self.refresh();
                 self.prompt()
             }
@@ -133,8 +133,9 @@ mod tests {
             .map(|(i, t)| SearchItem { id: i as u64, text: t.to_string(), frame: Rect { x: 0., y: i as f64 * 20., w: 100., h: 20. } })
             .collect()
     }
+    /// What a real keyboard sends: the base key plus a Shift flag.
     fn ch(c: char) -> Key {
-        Key::Char { c, shift: c.is_uppercase() }
+        Key::Char { c: c.to_ascii_lowercase(), shift: c.is_ascii_uppercase() }
     }
     fn typed(s: &mut Search, text: &str) -> SearchOutcome {
         let mut last = SearchOutcome::Cleared;
@@ -163,6 +164,16 @@ mod tests {
         assert!(!smartcase_match("downloads", "Down"));
         assert!(smartcase_match("Downloads", "Down"));
         assert!(!smartcase_match("anything", ""));
+    }
+
+    #[test]
+    fn shift_types_capitals_and_symbols() {
+        let (mut s, _) = Search::new(items(&["Kettle", "kettle", "my_file (2)"]));
+        assert_eq!(typed(&mut s, "Ke"), SearchOutcome::Prompt { query: "Ke".into(), matches: vec![0], current: Some(0) });
+        let (mut s, _) = Search::new(items(&["my_file (2)"]));
+        s.on_key(Key::Char { c: '-', shift: true });
+        s.on_key(Key::Char { c: '9', shift: true });
+        assert_eq!(s.query(), "_(");
     }
 
     #[test]
