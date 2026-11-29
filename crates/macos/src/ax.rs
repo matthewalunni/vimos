@@ -153,9 +153,9 @@ pub struct Scan {
 pub fn scan(window: &CFType, window_frame: Rect) -> Scan {
     let names = CFArray::from_CFTypes(&["AXRole", "AXPosition", "AXSize", "AXChildren", "AXEnabled"].map(CFString::new));
     let mut out = Scan::default();
-    let mut stack = vec![(window.clone(), 0usize, window_frame)];
+    let mut stack = vec![(window.clone(), 0usize, window_frame, false)];
     let mut nodes = 0;
-    while let Some((node, depth, clip)) = stack.pop() {
+    while let Some((node, depth, clip, in_row)) = stack.pop() {
         if nodes >= MAX_NODES || depth > MAX_DEPTH {
             continue;
         }
@@ -179,7 +179,7 @@ pub fn scan(window: &CFType, window_frame: Rect) -> Scan {
             }
             if enabled && depth > 0 {
                 let known = role_from_ax(&role, false);
-                let pressable = known.is_some() || (needs_press_lookup(&role) && {
+                let pressable = known.is_some() || (needs_press_lookup(&role, in_row) && {
                     out.press_lookups += 1;
                     has_press(&node)
                 });
@@ -202,8 +202,39 @@ pub fn scan(window: &CFType, window_frame: Rect) -> Scan {
             Some(rows) => array(&rows).iter().map(|r| r.clone()).chain(attr(&node, "AXHeader")).collect(),
             None => v[3].as_ref().map(|kids| array(kids).iter().map(|k| k.clone()).collect()).unwrap_or_default(),
         };
+        let child_in_row = in_row || role == "AXRow";
         for k in children {
-            stack.push((k, depth + 1, child_clip));
+            stack.push((k, depth + 1, child_clip, child_in_row));
+        }
+    }
+    out
+}
+
+/// Debug: every node under `window` (no pruning), one line each: depth, role, subrole,
+/// frame and action names. For `vimos dump --tree`.
+pub fn debug_tree(window: &CFType, max_nodes: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![(window.clone(), 0usize)];
+    while let Some((node, depth)) = stack.pop() {
+        if out.len() >= max_nodes || depth > MAX_DEPTH {
+            break;
+        }
+        let role = attr(&node, "AXRole").and_then(|r| string(&r)).unwrap_or_default();
+        let sub = attr(&node, "AXSubrole").and_then(|r| string(&r)).unwrap_or_default();
+        let f = frame(&node).map_or("-".into(), |r| format!("({:.0},{:.0}) {:.0}x{:.0}", r.x, r.y, r.w, r.h));
+        let mut names: CFArrayRef = std::ptr::null();
+        let actions = if unsafe { AXUIElementCopyActionNames(el(&node), &mut names) } == kAXErrorSuccess && !names.is_null() {
+            let arr: CFArray<CFString> = unsafe { CFArray::wrap_under_create_rule(names) };
+            arr.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(",")
+        } else {
+            String::new()
+        };
+        out.push(format!("{}{role} {sub} {f} [{actions}]", "  ".repeat(depth)));
+        if let Some(kids) = attr(&node, "AXChildren") {
+            let kids: Vec<CFType> = array(&kids).iter().map(|k| k.clone()).collect();
+            for k in kids.into_iter().rev() {
+                stack.push((k, depth + 1));
+            }
         }
     }
     out

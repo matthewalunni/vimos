@@ -20,14 +20,17 @@ pub fn role_from_ax(role: &str, pressable: bool) -> Option<Role> {
 }
 
 /// Whether a node of this role is worth an extra round trip to ask if it can be pressed.
-/// Known control roles are already actionable; text, images and containers never are.
-pub fn needs_press_lookup(ax_role: &str) -> bool {
+/// Known control roles are already actionable; images and containers never are. Inside a
+/// table row nothing is asked: the row is the target, and its cells' text and groups would
+/// be dropped anyway. Plain text outside rows is asked, because Messages' conversation
+/// rows are pressable `AXStaticText`.
+pub fn needs_press_lookup(ax_role: &str, in_row: bool) -> bool {
     const NEVER: &[&str] = &[
-        "AXStaticText", "AXImage", "AXWindow", "AXToolbar", "AXScrollBar", "AXValueIndicator", "AXSplitter",
-        "AXSplitGroup", "AXColumn", "AXList", "AXOutline", "AXTable", "AXScrollArea", "AXRadioGroup", "AXUnknown",
-        "AXLayoutArea", "AXHeading",
+        "AXImage", "AXWindow", "AXToolbar", "AXScrollBar", "AXValueIndicator", "AXSplitter", "AXSplitGroup",
+        "AXColumn", "AXList", "AXOutline", "AXTable", "AXScrollArea", "AXRadioGroup", "AXUnknown", "AXLayoutArea",
+        "AXHeading",
     ];
-    role_from_ax(ax_role, false).is_none() && !NEVER.contains(&ax_role)
+    !in_row && role_from_ax(ax_role, false).is_none() && !NEVER.contains(&ax_role)
 }
 
 /// Whether to walk a node's children. Controls and text are leaves: their children are
@@ -75,16 +78,25 @@ mod tests {
     }
 
     #[test]
-    fn static_text_and_images_skip_press_lookup() {
-        assert!(!needs_press_lookup("AXStaticText"));
-        assert!(!needs_press_lookup("AXImage"));
-        assert!(!needs_press_lookup("AXButton"), "known roles never need a lookup");
+    fn images_and_containers_skip_press_lookup() {
+        assert!(!needs_press_lookup("AXImage", false));
+        assert!(!needs_press_lookup("AXOutline", false));
+        assert!(!needs_press_lookup("AXButton", false), "known roles never need a lookup");
+    }
+
+    #[test]
+    fn static_text_gets_press_lookup_outside_rows() {
+        // Messages' conversation rows are pressable AXStaticText.
+        assert!(needs_press_lookup("AXStaticText", false));
+        // Finder's row cells are full of text; the row itself is the target.
+        assert!(!needs_press_lookup("AXStaticText", true));
+        assert!(!needs_press_lookup("AXGroup", true));
     }
 
     #[test]
     fn groups_still_get_press_lookup() {
-        assert!(needs_press_lookup("AXGroup"));
-        assert!(needs_press_lookup("AXGenericElement"));
+        assert!(needs_press_lookup("AXGroup", false));
+        assert!(needs_press_lookup("AXGenericElement", false));
     }
 
     #[test]

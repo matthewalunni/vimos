@@ -115,6 +115,11 @@ impl MacPlatform {
         Ok(WindowInfo { app_id, frame })
     }
 
+    /// Debug: the unpruned tree of the last window.
+    pub fn tree(&self, max_nodes: usize) -> Vec<String> {
+        self.last.borrow().window.as_ref().map(|w| ax::debug_tree(w, max_nodes)).unwrap_or_default()
+    }
+
     /// Debug: one timed scan of the last window with its counters.
     pub fn profile(&self) -> String {
         let t = std::time::Instant::now();

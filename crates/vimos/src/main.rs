@@ -78,6 +78,12 @@ fn dump(args: &[String]) -> i32 {
         Some(p) => platform.window_of_pid(p),
         None => platform.focused_window(),
     };
+    if std::env::var_os("VIMOS_TREE").is_some() && target().is_ok() {
+        for line in platform.tree(2000) {
+            println!("{line}");
+        }
+        return 0;
+    }
     if std::env::var_os("VIMOS_PROFILE").is_some() && target().is_ok() {
         println!("profile: {}", platform.profile());
     }
