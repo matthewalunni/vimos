@@ -2,6 +2,7 @@
 mod config;
 mod element;
 mod geometry;
+mod grid;
 mod hint;
 mod key;
 mod labels;
@@ -11,6 +12,7 @@ mod search;
 pub use config::*;
 pub use element::*;
 pub use geometry::*;
+pub use grid::*;
 pub use hint::*;
 pub use key::*;
 pub use labels::*;
