@@ -96,6 +96,34 @@ impl MacPlatform {
         self.last.borrow().elements.get(id.0 as usize).cloned()
     }
 
+    /// Targets `pid`'s focused window (what `focused_window` does for the frontmost app).
+    /// Also used by `vimos dump <pid>` to inspect an app without switching to it.
+    pub fn window_of_pid(&self, pid: i32) -> Result<WindowInfo> {
+        self.prime(pid);
+        let app = ax::app_element(pid, SCAN_TIMEOUT);
+        // Slow apps (Messages) can miss the short timeout on the first call; give the
+        // window lookup one longer try before giving up.
+        let window = ax::window_of(&app)
+            .or_else(|| ax::window_of(&ax::app_element(pid, PRIME_TIMEOUT)))
+            .ok_or(PlatformError::NoFocusedWindow)?;
+        let frame = ax::frame(&window).ok_or(PlatformError::NoFocusedWindow)?;
+        let app_id = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+            .and_then(|a| a.bundleIdentifier())
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        *self.last.borrow_mut() = Last { pid, app: Some(app), window: Some(window), ..Last::default() };
+        Ok(WindowInfo { app_id, frame })
+    }
+
+    /// Debug: one timed scan of the last window with its counters.
+    pub fn profile(&self) -> String {
+        let t = std::time::Instant::now();
+        match self.scan_last() {
+            Ok(s) => format!("{} ms, {} nodes, {} press lookups, {} actionable\n{:?}", t.elapsed().as_millis(), s.nodes, s.press_lookups, s.actionable.len(), s.roles),
+            Err(e) => e.to_string(),
+        }
+    }
+
     fn scan_last(&self) -> Result<ax::Scan> {
         let last = self.last.borrow();
         let window = last.window.as_ref().ok_or(PlatformError::NoFocusedWindow)?;
@@ -107,18 +135,7 @@ impl MacPlatform {
 impl Platform for MacPlatform {
     fn focused_window(&self) -> Result<WindowInfo> {
         let front = NSWorkspace::sharedWorkspace().frontmostApplication().ok_or(PlatformError::NoFocusedWindow)?;
-        let pid = front.processIdentifier();
-        self.prime(pid);
-        let app = ax::app_element(pid, SCAN_TIMEOUT);
-        // Slow apps (Messages) can miss the short timeout on the first call; give the
-        // window lookup one longer try before giving up.
-        let window = ax::window_of(&app)
-            .or_else(|| ax::window_of(&ax::app_element(pid, PRIME_TIMEOUT)))
-            .ok_or(PlatformError::NoFocusedWindow)?;
-        let frame = ax::frame(&window).ok_or(PlatformError::NoFocusedWindow)?;
-        let app_id = front.bundleIdentifier().map(|s| s.to_string()).unwrap_or_default();
-        *self.last.borrow_mut() = Last { pid, app: Some(app), window: Some(window), ..Last::default() };
-        Ok(WindowInfo { app_id, frame })
+        self.window_of_pid(front.processIdentifier())
     }
 
     fn actionable_elements(&self, _w: &WindowInfo) -> Result<Vec<Element>> {

@@ -1,5 +1,5 @@
 //! Thin wrappers over the macOS Accessibility C API (adapted from `spike/`).
-use crate::roles::role_from_ax;
+use crate::roles::{needs_press_lookup, role_from_ax, walk_children};
 use accessibility_sys::*;
 use core_foundation::array::{CFArray, CFArrayRef};
 use core_foundation::base::{CFType, CFTypeRef, TCFType};
@@ -132,6 +132,10 @@ pub struct Found {
 #[derive(Default)]
 pub struct Scan {
     pub actionable: Vec<Found>,
+    /// Debug counters: nodes visited and extra action-name lookups.
+    pub nodes: usize,
+    pub press_lookups: usize,
+    pub roles: std::collections::BTreeMap<String, usize>,
     /// Scroll areas with their frames clipped to their visible part.
     pub scroll_areas: Vec<(CFType, Rect)>,
 }
@@ -148,8 +152,10 @@ pub fn scan(window: &CFType, window_frame: Rect) -> Scan {
             continue;
         }
         nodes += 1;
+        out.nodes = nodes;
         let v = attrs(&node, &names);
         let Some(role) = v[0].as_ref().and_then(string) else { continue };
+        *out.roles.entry(role.clone()).or_default() += 1;
         let frame = rect_from(v[1].as_ref(), v[2].as_ref());
         let enabled = v[4].as_ref().and_then(|b| b.downcast::<CFBoolean>()).is_none_or(bool::from);
         let mut child_clip = clip;
@@ -165,16 +171,31 @@ pub fn scan(window: &CFType, window_frame: Rect) -> Scan {
             }
             if enabled && depth > 0 {
                 let known = role_from_ax(&role, false);
-                let pressable = known.is_some() || has_press(&node);
+                let pressable = known.is_some() || (needs_press_lookup(&role) && {
+                    out.press_lookups += 1;
+                    has_press(&node)
+                });
                 if let Some(r) = known.or_else(|| role_from_ax(&role, pressable)) {
                     out.actionable.push(Found { element: node.clone(), role: r, frame: f, pressable });
                 }
             }
         }
-        if let Some(kids) = &v[3] {
-            for k in array(kids).iter() {
-                stack.push((k.clone(), depth + 1, child_clip));
-            }
+        if frame.is_none() && (role == "AXRow" || role == "AXCell") {
+            // Off-screen table rows report no position; nothing under them is visible.
+            continue;
+        }
+        if !walk_children(&role) {
+            continue;
+        }
+        // Tables and outlines can hold thousands of rows; only the visible ones (and the
+        // column header) can be targets, and asking each row for its frame is the slow part.
+        let visible_rows = matches!(role.as_str(), "AXOutline" | "AXTable").then(|| attr(&node, "AXVisibleRows")).flatten();
+        let children: Vec<CFType> = match visible_rows {
+            Some(rows) => array(&rows).iter().map(|r| r.clone()).chain(attr(&node, "AXHeader")).collect(),
+            None => v[3].as_ref().map(|kids| array(kids).iter().map(|k| k.clone()).collect()).unwrap_or_default(),
+        };
+        for k in children {
+            stack.push((k, depth + 1, child_clip));
         }
     }
     out

@@ -19,6 +19,28 @@ pub fn role_from_ax(role: &str, pressable: bool) -> Option<Role> {
     Some(r)
 }
 
+/// Whether a node of this role is worth an extra round trip to ask if it can be pressed.
+/// Known control roles are already actionable; text, images and containers never are.
+pub fn needs_press_lookup(ax_role: &str) -> bool {
+    const NEVER: &[&str] = &[
+        "AXStaticText", "AXImage", "AXWindow", "AXToolbar", "AXScrollBar", "AXValueIndicator", "AXSplitter",
+        "AXSplitGroup", "AXColumn", "AXList", "AXOutline", "AXTable", "AXScrollArea", "AXRadioGroup", "AXUnknown",
+        "AXLayoutArea", "AXHeading",
+    ];
+    role_from_ax(ax_role, false).is_none() && !NEVER.contains(&ax_role)
+}
+
+/// Whether to walk a node's children. Controls and text are leaves: their children are
+/// labels and icons, never separate targets.
+pub fn walk_children(ax_role: &str) -> bool {
+    const LEAVES: &[&str] = &[
+        "AXButton", "AXPopUpButton", "AXMenuButton", "AXDisclosureTriangle", "AXCheckBox", "AXRadioButton",
+        "AXTextField", "AXSearchField", "AXTextArea", "AXComboBox", "AXStaticText", "AXImage", "AXScrollBar",
+        "AXLink", "AXMenuItem",
+    ];
+    !LEAVES.contains(&ax_role)
+}
+
 /// Real controls respond to the accessibility press action. Rows, cells and generic
 /// pressable groups (SwiftUI lists like Messages' conversations) often ignore it, so
 /// those get a synthesized click instead.
@@ -50,6 +72,33 @@ mod tests {
         assert!(!press_first(Role::Row));
         assert!(!press_first(Role::Cell));
         assert!(!press_first(Role::Other));
+    }
+
+    #[test]
+    fn static_text_and_images_skip_press_lookup() {
+        assert!(!needs_press_lookup("AXStaticText"));
+        assert!(!needs_press_lookup("AXImage"));
+        assert!(!needs_press_lookup("AXButton"), "known roles never need a lookup");
+    }
+
+    #[test]
+    fn groups_still_get_press_lookup() {
+        assert!(needs_press_lookup("AXGroup"));
+        assert!(needs_press_lookup("AXGenericElement"));
+    }
+
+    #[test]
+    fn links_are_leaves() {
+        assert!(!walk_children("AXLink"));
+        assert!(!walk_children("AXButton"));
+        assert!(!walk_children("AXTextArea"));
+    }
+
+    #[test]
+    fn rows_and_groups_are_walked() {
+        assert!(walk_children("AXRow"));
+        assert!(walk_children("AXGroup"));
+        assert!(walk_children("AXOutline"));
     }
 
     #[test]

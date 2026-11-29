@@ -3,7 +3,7 @@ use vimos::{config_path::config_path, daemon, ipc};
 use vimos_core::Config;
 use vimos_platform::Platform;
 
-const USAGE: &str = "usage: vimos daemon | hint | scroll | reload | doctor | dump [delay-seconds]";
+const USAGE: &str = "usage: vimos daemon | hint | scroll | reload | doctor | dump [delay-seconds | --pid PID]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -23,7 +23,7 @@ fn main() {
             }
         },
         Some("doctor") => doctor(),
-        Some("dump") => dump(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(0)),
+        Some("dump") => dump(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
             2
@@ -47,9 +47,17 @@ fn doctor() -> i32 {
     i32::from(!(trusted && running && warnings.is_empty()))
 }
 
-/// Debug: scan the frontmost app's window after `delay` seconds and print what vimos sees.
-fn dump(delay: u64) -> i32 {
-    std::thread::sleep(Duration::from_secs(delay));
+/// Debug: scan the frontmost app's window after a delay (or a given pid's window) and
+/// print what vimos sees.
+fn dump(args: &[String]) -> i32 {
+    let pid: Option<i32> = match args {
+        [flag, pid] if flag == "--pid" => pid.parse().ok(),
+        [delay] => {
+            std::thread::sleep(Duration::from_secs(delay.parse().unwrap_or(0)));
+            None
+        }
+        _ => None,
+    };
     let Some(mtm) = objc2::MainThreadMarker::new() else { return 1 };
     let platform = match vimos_macos::platform::MacPlatform::new(mtm, 13.0) {
         Ok(p) => p,
@@ -58,8 +66,15 @@ fn dump(delay: u64) -> i32 {
             return 1;
         }
     };
+    let target = || match pid {
+        Some(p) => platform.window_of_pid(p),
+        None => platform.focused_window(),
+    };
+    if std::env::var_os("VIMOS_PROFILE").is_some() && target().is_ok() {
+        println!("profile: {}", platform.profile());
+    }
     let start = Instant::now();
-    let result = platform.focused_window().and_then(|w| {
+    let result = target().and_then(|w| {
         let els = platform.actionable_elements(&w)?;
         let areas = platform.scroll_areas(&w)?;
         Ok((w, els, areas))
