@@ -4,7 +4,7 @@ use std::sync::Arc;
 use vimos_core::{
     Config, DEFAULT_MERGE_IOU, Element, ElementId, GridMode, GridOutcome, HintMode, HintOutcome,
     Key, Rect, ScrollArea, ScrollAreaId, ScrollMode, ScrollOutcome, Search, SearchOutcome,
-    collapse_rows, merge_overlapping, visible,
+    area_containing, collapse_rows, merge_overlapping, visible,
 };
 use vimos_platform::{CaptureEvent, Platform, WindowInfo};
 
@@ -191,7 +191,11 @@ impl<P: Platform> Controller<P> {
     fn start_scroll(&mut self) -> vimos_platform::Result<()> {
         let window = self.platform.focused_window()?;
         let areas = self.platform.scroll_areas(&window)?;
-        let focused = self.platform.focused_scroll_area(&window);
+        // Matched against the panes just found, so the window is scanned once.
+        let focused = self
+            .platform
+            .focused_frame()
+            .and_then(|f| area_containing(&areas, f));
         // No panes of any kind: scroll the whole window instead.
         let (mut mode, outcome) = if areas.is_empty() {
             ScrollMode::window(window.frame)

@@ -45,6 +45,21 @@ pub fn uncover_sidebars(frames: &[Rect]) -> Vec<Rect> {
         .collect()
 }
 
+/// The smallest pane holding the centre of `focused`, the frame of the focused element.
+pub fn area_containing(areas: &[ScrollArea], focused: Rect) -> Option<ScrollAreaId> {
+    let (cx, cy) = (focused.x + focused.w / 2.0, focused.y + focused.h / 2.0);
+    areas
+        .iter()
+        .filter(|a| {
+            cx >= a.frame.x
+                && cx <= a.frame.x + a.frame.w
+                && cy >= a.frame.y
+                && cy <= a.frame.y + a.frame.h
+        })
+        .min_by(|a, b| a.frame.area().total_cmp(&b.frame.area()))
+        .map(|a| a.id)
+}
+
 /// The stand-in pane for an app with no panes of any kind: the whole focused window,
 /// scrolled with wheel events at its centre.
 pub const WINDOW_AREA: ScrollAreaId = ScrollAreaId(u64::MAX);
@@ -322,6 +337,45 @@ mod tests {
             }
         );
         m
+    }
+
+    #[test]
+    fn focused_element_picks_the_smallest_pane_around_it() {
+        let outer = ScrollArea {
+            id: ScrollAreaId(1),
+            frame: Rect {
+                x: 0.,
+                y: 0.,
+                w: 1000.,
+                h: 800.,
+            },
+            wheel_only: false,
+        };
+        let inner = ScrollArea {
+            id: ScrollAreaId(2),
+            frame: Rect {
+                x: 600.,
+                y: 0.,
+                w: 400.,
+                h: 800.,
+            },
+            wheel_only: false,
+        };
+        let field = |x| Rect {
+            x,
+            y: 700.,
+            w: 100.,
+            h: 30.,
+        };
+        assert_eq!(
+            area_containing(&[outer.clone(), inner.clone()], field(700.)),
+            Some(ScrollAreaId(2))
+        );
+        assert_eq!(
+            area_containing(&[outer.clone(), inner.clone()], field(100.)),
+            Some(ScrollAreaId(1))
+        );
+        assert_eq!(area_containing(&[inner], field(100.)), None);
     }
 
     #[test]

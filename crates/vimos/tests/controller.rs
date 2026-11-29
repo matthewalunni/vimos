@@ -37,6 +37,7 @@ struct Fake {
     log: RefCell<Vec<Rec>>,
     elements: Vec<Element>,
     areas: Vec<ScrollArea>,
+    focused: Option<Rect>,
 }
 
 impl Fake {
@@ -115,8 +116,8 @@ impl Platform for Fake {
     fn scroll_areas(&self, _: &WindowInfo) -> Result<Vec<ScrollArea>> {
         Ok(self.areas.clone())
     }
-    fn focused_scroll_area(&self, _: &WindowInfo) -> Option<ScrollAreaId> {
-        None
+    fn focused_frame(&self) -> Option<Rect> {
+        self.focused
     }
     fn perform(&self, _: &WindowInfo, e: &Element, a: Action, p: Prefer) -> Result<()> {
         self.rec(Rec::Perform(e.id, a, p));
@@ -435,6 +436,43 @@ fn grid_idle_timer_applies() {
     let g = c.hint_idle_generation().expect("grid has an idle timer");
     c.on_idle(g);
     assert!(!c.is_active());
+}
+
+#[test]
+fn scroll_starts_on_the_pane_holding_the_focused_element() {
+    // Messages: list and chat both large, the compose field in the chat.
+    let pane = |id, x, w| ScrollArea {
+        id: ScrollAreaId(id),
+        frame: Rect {
+            x,
+            y: 0.,
+            w,
+            h: 800.,
+        },
+        wheel_only: true,
+    };
+    let fake = Fake {
+        areas: vec![pane(0, 0., 400.), pane(1, 400., 600.)],
+        focused: Some(Rect {
+            x: 450.,
+            y: 760.,
+            w: 500.,
+            h: 30.,
+        }),
+        ..Default::default()
+    };
+    let mut c = controller(fake, "");
+    c.command(Command::Scroll);
+    assert_eq!(
+        log(&c)[0],
+        Rec::Outline(Rect {
+            x: 400.,
+            y: 0.,
+            w: 600.,
+            h: 800.
+        }),
+        "no labels: the chat is chosen"
+    );
 }
 
 #[test]
