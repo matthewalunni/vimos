@@ -76,7 +76,8 @@ pub trait Platform {
     fn focused_window(&self) -> Result<WindowInfo>;
     fn actionable_elements(&self, w: &WindowInfo) -> Result<Vec<Element>>;
     fn scroll_areas(&self, w: &WindowInfo) -> Result<Vec<ScrollArea>>;
-    /// Frame of the focused element in the window `focused_window` last returned.
+    /// Frame of the focused element of the app whose window `focused_window` last
+    /// returned. It may be in another window or a sheet.
     fn focused_frame(&self) -> Option<Rect>;
     /// `Activate` with `Prefer::Press` tries the accessibility press and falls back to a
     /// click; with `Prefer::Click` it always clicks the element's center.
