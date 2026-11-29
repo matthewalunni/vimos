@@ -260,26 +260,14 @@ impl Platform for MacPlatform {
         Ok(out)
     }
 
-    fn focused_scroll_area(&self, w: &WindowInfo) -> Option<ScrollAreaId> {
+    fn focused_frame(&self) -> Option<Rect> {
         let focused = self
             .last
             .borrow()
             .app
             .as_ref()
             .and_then(|a| ax::attr(a, "AXFocusedUIElement"))?;
-        let f = ax::frame(&focused)?;
-        let (cx, cy) = (f.x + f.w / 2.0, f.y + f.h / 2.0);
-        let areas = self.scroll_areas(w).ok()?;
-        areas
-            .iter()
-            .filter(|a| {
-                cx >= a.frame.x
-                    && cx <= a.frame.x + a.frame.w
-                    && cy >= a.frame.y
-                    && cy <= a.frame.y + a.frame.h
-            })
-            .min_by(|a, b| a.frame.area().total_cmp(&b.frame.area()))
-            .map(|a| a.id)
+        ax::frame(&focused)
     }
 
     fn perform(&self, _w: &WindowInfo, e: &Element, action: Action, prefer: Prefer) -> Result<()> {

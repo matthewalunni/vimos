@@ -81,7 +81,7 @@ impl Platform for FakePlatform {
             wheel_only: false,
         }])
     }
-    fn focused_scroll_area(&self, _: &WindowInfo) -> Option<ScrollAreaId> {
+    fn focused_frame(&self) -> Option<Rect> {
         None
     }
     fn perform(&self, _: &WindowInfo, e: &Element, action: Action, prefer: Prefer) -> Result<()> {
