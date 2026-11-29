@@ -9,6 +9,14 @@ pub struct ScrollArea {
     pub frame: Rect,
 }
 
+/// The stand-in pane for an app that reports no scroll areas (Messages): the whole
+/// focused window, scrolled with wheel events at its centre.
+pub const WINDOW_AREA: ScrollAreaId = ScrollAreaId(u64::MAX);
+
+/// How far `j`/`k`/`h`/`l` scroll in the whole-window fallback, where arrow keys would
+/// only move a text cursor.
+pub const LINE_STEP: f64 = 40.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
     Top,
@@ -42,6 +50,9 @@ pub enum ScrollOutcome {
 pub struct ScrollMode {
     areas: Vec<ScrollArea>,
     state: State,
+    /// Whole-window fallback: every key scrolls with the wheel, and there is nothing to
+    /// search.
+    wheel_only: bool,
 }
 
 enum State {
@@ -68,9 +79,22 @@ impl ScrollMode {
                 State::Picking { labels, typed: String::new() }
             }
         };
-        let mode = ScrollMode { areas, state };
+        let mode = ScrollMode { areas, state, wheel_only: false };
         let outcome = mode.current();
         (mode, outcome)
+    }
+
+    /// The fallback for an app with no scroll areas: scrolls the whole `window` frame.
+    pub fn window(window: Rect) -> (ScrollMode, ScrollOutcome) {
+        let areas = vec![ScrollArea { id: WINDOW_AREA, frame: window }];
+        let mode = ScrollMode { areas, state: State::Active { index: 0, pending_g: false }, wheel_only: true };
+        let outcome = mode.current();
+        (mode, outcome)
+    }
+
+    /// The areas this mode moves between (the window itself in the fallback).
+    pub fn areas(&self) -> &[ScrollArea] {
+        &self.areas
     }
 
     pub fn on_key(&mut self, key: Key) -> ScrollOutcome {
@@ -98,8 +122,20 @@ impl ScrollMode {
                 let was_g = std::mem::take(pending_g);
                 let area = &self.areas[*index];
                 let (id, half) = (area.id, area.frame.h / 2.0);
+                let wheel_only = self.wheel_only;
                 let scroll = |dx, dy| ScrollOutcome::Scroll { area: id, dx, dy };
-                let arrow = |arrow| ScrollOutcome::Arrow { area: id, arrow };
+                let arrow = |arrow| {
+                    if !wheel_only {
+                        return ScrollOutcome::Arrow { area: id, arrow };
+                    }
+                    let (dx, dy) = match arrow {
+                        Arrow::Down => (0.0, LINE_STEP),
+                        Arrow::Up => (0.0, -LINE_STEP),
+                        Arrow::Right => (LINE_STEP, 0.0),
+                        Arrow::Left => (-LINE_STEP, 0.0),
+                    };
+                    ScrollOutcome::Scroll { area: id, dx, dy }
+                };
                 match key {
                     Key::Esc => self.exit(),
                     Key::Tab => {
@@ -117,6 +153,7 @@ impl ScrollMode {
                         'k' => arrow(Arrow::Up),
                         'h' => arrow(Arrow::Left),
                         'l' => arrow(Arrow::Right),
+                        '/' if wheel_only => ScrollOutcome::Active { area: id },
                         '/' => ScrollOutcome::StartSearch { area: id },
                         'd' => scroll(0.0, half),
                         'u' => scroll(0.0, -half),
@@ -165,6 +202,22 @@ mod tests {
     fn no_areas_exits() {
         let (_, o) = ScrollMode::new(vec![], None, &ABC);
         assert_eq!(o, ScrollOutcome::Exit);
+    }
+
+    #[test]
+    fn window_fallback_scrolls_with_the_wheel() {
+        let frame = Rect { x: 0., y: 0., w: 1000., h: 800. };
+        let (mut m, o) = ScrollMode::window(frame);
+        assert_eq!(o, ScrollOutcome::Active { area: WINDOW_AREA });
+        let scroll = |dx, dy| ScrollOutcome::Scroll { area: WINDOW_AREA, dx, dy };
+        assert_eq!(m.on_key(ch('j')), scroll(0., LINE_STEP));
+        assert_eq!(m.on_key(ch('k')), scroll(0., -LINE_STEP));
+        assert_eq!(m.on_key(ch('h')), scroll(-LINE_STEP, 0.));
+        assert_eq!(m.on_key(ch('l')), scroll(LINE_STEP, 0.));
+        assert_eq!(m.on_key(ch('d')), scroll(0., 400.));
+        assert_eq!(m.on_key(ch('/')), ScrollOutcome::Active { area: WINDOW_AREA }, "nothing to search");
+        assert_eq!(m.on_key(Key::Char { c: 'G', shift: true }), ScrollOutcome::ScrollTo { area: WINDOW_AREA, edge: Edge::Bottom });
+        assert_eq!(m.on_key(Key::Tab), ScrollOutcome::Active { area: WINDOW_AREA });
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 use vimos::controller::{Command, Controller};
-use vimos_core::{Action, Arrow, Config, Edge, Element, ElementId, Key, Prefer, Rect, Role, ScrollArea, ScrollAreaId, SearchItem};
+use vimos_core::{Action, Arrow, Config, Edge, Element, ElementId, Key, Prefer, Rect, Role, ScrollArea, ScrollAreaId, SearchItem, LINE_STEP, WINDOW_AREA};
 use vimos_platform::{CaptureEvent, KeyCapture, Overlay, Platform, Result, WindowInfo};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -303,6 +303,17 @@ fn grid_idle_timer_applies() {
     let g = c.hint_idle_generation().expect("grid has an idle timer");
     c.on_idle(g);
     assert!(!c.is_active());
+}
+
+#[test]
+fn scroll_without_panes_falls_back_to_the_window() {
+    let mut c = controller(Fake::default(), "");
+    c.command(Command::Scroll);
+    assert!(c.is_active());
+    assert_eq!(log(&c), [Rec::Outline(WIN), Rec::Start], "outlines the window and focuses nothing");
+    c.on_event(ch('j'));
+    c.on_event(ch('u'));
+    assert_eq!(log(&c)[2..], [Rec::Scroll(WINDOW_AREA, 0., LINE_STEP), Rec::Scroll(WINDOW_AREA, 0., -400.)], "j scrolls the wheel, no arrow key");
 }
 
 #[test]

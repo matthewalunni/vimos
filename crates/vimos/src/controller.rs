@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use vimos_core::{
     Config, DEFAULT_MERGE_IOU, Element, ElementId, GridMode, GridOutcome, HintMode, HintOutcome, Key, Rect, ScrollArea,
-    ScrollAreaId, ScrollMode, ScrollOutcome, Search, SearchOutcome, collapse_rows, merge_overlapping, visible,
+    ScrollAreaId, ScrollMode, ScrollOutcome, Search, SearchOutcome, WINDOW_AREA, collapse_rows, merge_overlapping, visible,
 };
 use vimos_platform::{CaptureEvent, Platform, WindowInfo};
 
@@ -156,10 +156,13 @@ impl<P: Platform> Controller<P> {
         let window = self.platform.focused_window()?;
         let areas = self.platform.scroll_areas(&window)?;
         let focused = self.platform.focused_scroll_area(&window);
-        let (mode, outcome) = ScrollMode::new(areas.clone(), focused, &self.config.alphabet());
+        // Some apps (Messages) report no scroll areas; scroll the whole window instead.
+        let (mode, outcome) =
+            if areas.is_empty() { ScrollMode::window(window.frame) } else { ScrollMode::new(areas, focused, &self.config.alphabet()) };
         if outcome == ScrollOutcome::Exit {
             return Ok(());
         }
+        let areas = mode.areas().to_vec();
         self.mode = Mode::Scroll { mode, areas, active: None, search: None };
         self.apply_scroll(outcome);
         self.platform.key_capture().start(self.boxed_sink())?;
@@ -265,7 +268,8 @@ impl<P: Platform> Controller<P> {
                 }
                 match area_of(area) {
                     Some(a) => {
-                        let focused = if newly { self.platform.focus_area(&a) } else { Ok(()) };
+                        // The whole-window stand-in has no element to focus.
+                        let focused = if newly && a.id != WINDOW_AREA { self.platform.focus_area(&a) } else { Ok(()) };
                         self.platform.overlay().show_outline(a.frame);
                         focused
                     }

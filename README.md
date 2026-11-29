@@ -245,8 +245,9 @@ Then remove Vimos from System Settings → Privacy & Security → Accessibility.
 - macOS only for now.
 - Keys assume a US keyboard layout.
 - `/` search covers what's in view in a pane, not rows scrolled out of view.
-- Some apps report no scrollable panes (Messages), so scroll mode has nothing to work on
-  there; hints and the grid still work.
+- Some apps report no scrollable panes (Messages). There, scroll mode outlines the whole
+  window and scrolls whatever is under its centre with the mouse wheel: `j`/`k` scroll a
+  little, `d`/`u` half a page, `gg`/`G` to the ends. `Tab` and `/` search don't work there.
 - A few apps answer accessibility queries slowly (Messages takes about 0.2 s), so labels
   appear with a short delay.
 
