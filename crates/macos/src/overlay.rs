@@ -1,13 +1,13 @@
 //! A transparent, click-through, non-activating panel over the screen that holds the
 //! focused window. It never becomes key, so focus (and AeroSpace's view of it) is untouched.
-use crate::coords::{ax_to_cocoa, label_origin_in};
+use crate::coords::{ax_to_cocoa, label_origin_in, typed_range};
 use objc2::rc::Retained;
-use objc2::MainThreadMarker;
+use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{
-    NSBackingStoreType, NSBox, NSBoxType, NSColor, NSFont, NSPanel, NSScreen, NSTextField, NSTitlePosition, NSView,
+    NSBackingStoreType, NSFontAttributeName, NSForegroundColorAttributeName, NSBox, NSBoxType, NSColor, NSFont, NSPanel, NSScreen, NSTextField, NSTitlePosition, NSView,
     NSWindowCollectionBehavior, NSWindowStyleMask,
 };
-use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSArray, NSMutableAttributedString, NSPoint, NSRange, NSRect, NSSize, NSString};
 use vimos_core::Rect;
 use vimos_platform::Overlay;
 
@@ -89,16 +89,26 @@ fn bounds(rects: impl Iterator<Item = Rect>) -> Option<Rect> {
 }
 
 impl Overlay for MacOverlay {
-    fn show_labels(&self, labels: &[(Rect, String)], _typed: &str) {
+    fn show_labels(&self, labels: &[(Rect, String)], typed: &str) {
         let (view, screen) = self.prepare(bounds(labels.iter().map(|(r, _)| *r)));
         let font = NSFont::boldSystemFontOfSize(self.font_size);
         let (bg, fg) = (yellow(), NSColor::blackColor());
+        // Typed letters fade into the label so the remaining ones stand out.
+        let dim = NSColor::colorWithSRGBRed_green_blue_alpha(0.541, 0.427, 0.102, 1.0);
         for (frame, label) in labels {
-            let text = NSTextField::labelWithString(&NSString::from_str(&format!(" {} ", label.to_uppercase())), self.mtm);
-            text.setFont(Some(&font));
+            let shown = NSString::from_str(&format!(" {} ", label.to_uppercase()));
+            let text_value = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &shown);
+            let all = NSRange::new(0, shown.length());
+            unsafe {
+                text_value.addAttribute_value_range(NSFontAttributeName, &font, all);
+                text_value.addAttribute_value_range(NSForegroundColorAttributeName, &fg, all);
+                if let Some((start, len)) = typed_range(label, typed) {
+                    text_value.addAttribute_value_range(NSForegroundColorAttributeName, &dim, NSRange::new(start, len));
+                }
+            }
+            let text = NSTextField::labelWithAttributedString(&text_value, self.mtm);
             text.setDrawsBackground(true);
             text.setBackgroundColor(Some(&bg));
-            text.setTextColor(Some(&fg));
             text.sizeToFit();
             let h = text.frame().size.height;
             let (x, y) = label_origin_in(screen, *frame, h);
