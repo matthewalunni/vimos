@@ -2,14 +2,16 @@
 use vimos_core::Key;
 
 pub fn key_from_code(keycode: u16, shift: bool, cmd_ctrl_opt: bool) -> Key {
-    match keycode {
-        53 => return Key::Esc,
-        51 => return Key::Backspace,
-        48 => return Key::Tab,
-        _ => {}
+    if keycode == 53 {
+        return Key::Esc;
     }
     if cmd_ctrl_opt {
         return Key::Other;
+    }
+    match keycode {
+        51 => return Key::Backspace,
+        48 => return Key::Tab,
+        _ => {}
     }
     let c = match keycode {
         0 => 'a', 1 => 's', 2 => 'd', 3 => 'f', 4 => 'h', 5 => 'g', 6 => 'z', 7 => 'x', 8 => 'c', 9 => 'v',
@@ -46,6 +48,12 @@ mod tests {
     #[test]
     fn shift_is_reported_not_applied() {
         assert_eq!(key_from_code(5, true, false), Key::Char { c: 'g', shift: true });
+    }
+
+    #[test]
+    fn chords_are_other_even_for_tab_and_backspace() {
+        assert_eq!(key_from_code(48, false, true), Key::Other);
+        assert_eq!(key_from_code(51, false, true), Key::Other);
     }
 
     #[test]

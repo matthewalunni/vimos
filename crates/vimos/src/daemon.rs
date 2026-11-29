@@ -64,6 +64,14 @@ fn handle(c: &mut Controller<MacPlatform>, command: Command) {
     c.command(command);
 }
 
+/// The pid of the app a workspace notification is about.
+fn pid_of(n: &NSNotification) -> Option<i32> {
+    n.userInfo()
+        .and_then(|info| info.objectForKey(unsafe { NSWorkspaceApplicationKey }))
+        .and_then(|app| app.downcast::<NSRunningApplication>().ok())
+        .map(|app| app.processIdentifier())
+}
+
 pub fn run() -> Result<(), String> {
     let mtm = MainThreadMarker::new().ok_or("vimos daemon must run on the main thread")?;
     let app = NSApplication::sharedApplication(mtm);
@@ -84,21 +92,24 @@ pub fn run() -> Result<(), String> {
     let center = NSWorkspace::sharedWorkspace().notificationCenter();
     let main_queue = NSOperationQueue::mainQueue();
     let on_activate = RcBlock::new(|n: NonNull<NSNotification>| {
-        let n = unsafe { n.as_ref() };
-        let pid = n
-            .userInfo()
-            .and_then(|info| info.objectForKey(unsafe { NSWorkspaceApplicationKey }))
-            .and_then(|app| app.downcast::<NSRunningApplication>().ok())
-            .map(|app| app.processIdentifier());
+        let pid = pid_of(unsafe { n.as_ref() });
         with_controller(move |c| {
             if pid != Some(c.platform().current_pid()) {
                 c.on_event(CaptureEvent::FocusChanged);
             }
         });
     });
-    let on_launch = RcBlock::new(|_n: NonNull<NSNotification>| {
+    let on_launch = RcBlock::new(|n: NonNull<NSNotification>| {
+        let Some(pid) = pid_of(unsafe { n.as_ref() }) else { return };
         let when = DispatchTime::try_from(Duration::from_secs(1)).unwrap_or(DispatchTime::NOW);
-        let _ = DispatchQueue::main().after(when, || with_controller(|c| c.platform().prime_running()));
+        // Priming can block for up to a second; never do it while keys are being captured.
+        let _ = DispatchQueue::main().after(when, move || {
+            with_controller(move |c| {
+                if !c.is_active() {
+                    c.platform().prime(pid);
+                }
+            })
+        });
     });
     let tokens = unsafe {
         [

@@ -41,6 +41,7 @@ impl MacPlatform {
         if !ax::is_trusted() {
             return Err(PlatformError::NotTrusted);
         }
+        ax::set_global_timeout(SCAN_TIMEOUT);
         Ok(MacPlatform {
             overlay: MacOverlay::new(mtm, font_size),
             capture: Capture::new()?,

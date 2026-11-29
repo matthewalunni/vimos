@@ -193,3 +193,24 @@ fn scroll_esc_exits() {
     c.on_event(CaptureEvent::Key(Key::Esc));
     assert_eq!(log(&c)[2..], [Rec::Stop, Rec::Hide]);
 }
+
+#[test]
+fn idle_timer_from_an_earlier_mode_does_not_close_the_next_one() {
+    let mut c = controller(Fake::with_buttons(2), "");
+    c.command(Command::Hint);
+    let old = c.hint_idle_generation().unwrap();
+    c.on_event(CaptureEvent::MouseDown);
+    c.command(Command::Hint);
+    c.on_idle(old);
+    assert!(c.hint_idle_generation().is_some(), "the second hint mode must survive the first mode's timer");
+}
+
+#[test]
+fn is_active_tracks_modes() {
+    let mut c = controller(Fake::with_buttons(2), "");
+    assert!(!c.is_active());
+    c.command(Command::Hint);
+    assert!(c.is_active());
+    c.on_event(CaptureEvent::Key(Key::Esc));
+    assert!(!c.is_active());
+}

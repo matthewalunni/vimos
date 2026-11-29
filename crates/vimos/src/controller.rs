@@ -43,6 +43,11 @@ impl<P: Platform> Controller<P> {
         self.config = config;
     }
 
+    /// True while a hint or scroll mode is showing and capturing keys.
+    pub fn is_active(&self) -> bool {
+        !matches!(self.mode, Mode::Idle)
+    }
+
     /// `Some(generation)` while hint mode is waiting for keys. The daemon schedules
     /// `on_idle(generation)` after `HINT_IDLE_TIMEOUT`; any key bumps the generation.
     pub fn hint_idle_generation(&self) -> Option<u64> {
@@ -187,6 +192,8 @@ impl<P: Platform> Controller<P> {
         self.platform.key_capture().stop();
         self.platform.overlay().hide();
         self.mode = Mode::Idle;
+        // Retire any idle timer armed for the mode that just ended.
+        self.generation += 1;
     }
 
     fn boxed_sink(&self) -> Box<dyn FnMut(CaptureEvent) + Send> {

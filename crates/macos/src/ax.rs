@@ -26,6 +26,15 @@ struct Sz {
     h: f64,
 }
 
+/// Sets the default messaging timeout for every element this process talks to. A timeout
+/// set on an app element only covers that object, not the windows and children reached
+/// through it, so without this a stalled app can block a scan for ~6 s.
+pub fn set_global_timeout(seconds: f32) {
+    let system = unsafe { AXUIElementCreateSystemWide() };
+    unsafe { AXUIElementSetMessagingTimeout(system, seconds) };
+    drop(unsafe { CFType::wrap_under_create_rule(system as CFTypeRef) });
+}
+
 pub fn is_trusted() -> bool {
     unsafe { AXIsProcessTrusted() }
 }

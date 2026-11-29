@@ -11,6 +11,8 @@ use vimos_platform::{CaptureEvent, KeyCapture, PlatformError, Result};
 
 type Handler = Box<dyn FnMut(CaptureEvent) + Send>;
 
+const ESC: u16 = 53;
+
 unsafe extern "C" {
     fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
 }
@@ -47,10 +49,18 @@ impl Capture {
                         let flags = event.get_flags();
                         let shift = flags.contains(CGEventFlags::CGEventFlagShift);
                         let mods = flags.intersects(CGEventFlags::CGEventFlagCommand | CGEventFlags::CGEventFlagControl | CGEventFlags::CGEventFlagAlternate);
+                        if mods && code != ESC {
+                            // Chords (AeroSpace's alt-;, Cmd shortcuts) pass through untouched.
+                            return CallbackResult::Keep;
+                        }
                         send(CaptureEvent::Key(key_from_code(code, shift, mods)));
                         CallbackResult::Drop
                     }
-                    CGEventType::KeyUp => CallbackResult::Drop,
+                    CGEventType::KeyUp => {
+                        let flags = event.get_flags();
+                        let chord = flags.intersects(CGEventFlags::CGEventFlagCommand | CGEventFlags::CGEventFlagControl | CGEventFlags::CGEventFlagAlternate);
+                        if chord { CallbackResult::Keep } else { CallbackResult::Drop }
+                    }
                     CGEventType::LeftMouseDown | CGEventType::RightMouseDown | CGEventType::OtherMouseDown => {
                         send(CaptureEvent::MouseDown);
                         CallbackResult::Keep
