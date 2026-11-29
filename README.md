@@ -30,6 +30,26 @@ ends any mode. While a mode is open, vimos takes every plain key, but key combos
 vimos has **no hotkeys of its own**: you bind those three commands to keys with whatever
 you already use (see [Hotkeys](#hotkeys)).
 
+### The grid, step by step
+
+For places with nothing to label, like a canvas, a game or the iOS Simulator:
+
+1. Press your grid key (`Option-/` in the examples). The window splits into 9 cells,
+   lettered like the left side of the keyboard:
+
+   ```
+   q w e
+   a s d
+   z x c
+   ```
+
+2. Press the letter of the cell that holds your target. That cell splits into 9 smaller
+   cells. Repeat until a cell sits on the target (usually 1 or 2 letters).
+3. Press `Space` to click the centre of the current area. `Shift+Space` right-clicks.
+
+`Backspace` zooms back out one level, and `Esc` cancels. For example, `Option-/` then
+`s` then `Space` clicks the middle of the window.
+
 ## Requirements
 
 - macOS 14 or later.
@@ -39,6 +59,11 @@ you already use (see [Hotkeys](#hotkeys)).
 - A hotkey tool: [AeroSpace](https://github.com/nikitabobko/AeroSpace), [skhd](https://github.com/koekeishiya/skhd), [Hammerspoon](https://www.hammerspoon.org), Karabiner-Elements or similar.
 
 ## Install
+
+There's no download yet: you build vimos from source with one script. Setup takes three
+steps, and you only do it once per Mac.
+
+**1. Build and install.**
 
 ```sh
 git clone https://github.com/matthewalunni/vimos.git
@@ -51,17 +76,25 @@ The script:
 1. builds a release binary,
 2. wraps it in `~/Applications/Vimos.app` (no Dock icon) and code-signs it,
 3. links the command to `~/.local/bin/vimos`,
-4. starts it now and at every login, with a LaunchAgent named `local.vimos`.
+4. starts vimos now and at every login, with a LaunchAgent named `local.vimos`.
 
-Then **grant Accessibility permission**: macOS shows a prompt, or go to System Settings →
-Privacy & Security → Accessibility and turn on **Vimos**. vimos waits for this and starts
-working within a couple of seconds, with no restart needed. Check with:
+You never start vimos yourself. It runs in the background, starts at login and restarts
+if it stops. That one background process covers every app.
+
+**2. Grant Accessibility permission.** macOS shows a prompt. If it doesn't, go to System
+Settings → Privacy & Security → Accessibility and turn on **Vimos**. vimos waits for
+the permission and starts working within a couple of seconds, with no restart needed.
+Check with:
 
 ```sh
 vimos doctor
 ```
 
 Make sure `~/.local/bin` is on your `PATH`.
+
+**3. Bind the keys.** vimos has no hotkeys of its own. Bind `vimos hint`, `vimos scroll`
+and `vimos grid` in your hotkey tool (see [Hotkeys](#hotkeys)). After that, press a key
+in any app.
 
 ### Signing: with or without an Apple developer certificate
 
@@ -183,7 +216,7 @@ Then remove Vimos from System Settings → Privacy & Security → Accessibility.
 
 ## How it works
 
-A small daemon (`vimos daemon`, started by the LaunchAgent) owns the Accessibility
+A small background process (`vimos daemon`, started by the LaunchAgent) owns the Accessibility
 permission. The `vimos hint|scroll|grid` commands send one line to it over a Unix socket.
 To label a window it walks that window's accessibility tree, keeps what can be pressed and
 is visible, and draws labels on a transparent, click-through panel that never takes
