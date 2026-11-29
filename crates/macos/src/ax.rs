@@ -149,12 +149,56 @@ fn pick_children<T>(visible: Option<Vec<T>>, header: Option<T>, all: Vec<T>) -> 
 }
 
 fn has_press(e: &CFType) -> bool {
+    has_action(e, &["AXPress"])
+}
+
+/// True if `e` offers any of `actions`.
+fn has_action(e: &CFType, actions: &[&str]) -> bool {
     let mut names: CFArrayRef = std::ptr::null();
     if unsafe { AXUIElementCopyActionNames(el(e), &mut names) } != kAXErrorSuccess || names.is_null() {
         return false;
     }
     let arr: CFArray<CFString> = unsafe { CFArray::wrap_under_create_rule(names) };
-    arr.iter().any(|s| s.to_string() == "AXPress")
+    arr.iter().any(|s| actions.contains(&s.to_string().as_str()))
+}
+
+/// Panes of apps that have no `AXScrollArea` but mark scrollable groups with page-scroll
+/// actions (Catalyst apps such as Messages). A pane lists only the directions it can
+/// still go (one at the bottom has just `AXScrollUpByPage`), and every descendant inherits
+/// them, so the pane is the topmost group with either; the walk stops there. Frames are
+/// clipped to the window.
+pub fn page_scroll_groups(window: &CFType, window_frame: Rect) -> Vec<(CFType, Rect)> {
+    const BUDGET: usize = 400;
+    const LEAVES: [&str; 6] = ["AXStaticText", "AXImage", "AXButton", "AXTextArea", "AXTextField", "AXMenuButton"];
+    let names = CFArray::from_CFTypes(&["AXRole", "AXPosition", "AXSize", "AXChildren"].map(CFString::new));
+    let mut out = Vec::new();
+    let mut stack = vec![(window.clone(), 0usize)];
+    let mut nodes = 0;
+    while let Some((node, depth)) = stack.pop() {
+        nodes += 1;
+        if nodes > BUDGET || depth > MAX_DEPTH {
+            break;
+        }
+        let v = attrs(&node, &names);
+        let Some(role) = v[0].as_ref().and_then(string) else { continue };
+        if LEAVES.contains(&role.as_str()) {
+            continue;
+        }
+        let visible = rect_from(v[1].as_ref(), v[2].as_ref()).and_then(|f| f.intersection(&window_frame));
+        if depth > 0 && visible.is_none() {
+            continue;
+        }
+        if role == "AXGroup" && has_action(&node, &["AXScrollDownByPage", "AXScrollUpByPage"]) {
+            // Skip slivers (a one-line strip): nothing worth scrolling.
+            if let Some(f) = visible.filter(|f| f.w >= 100.0 && f.h >= 100.0) {
+                out.push((node, f));
+            }
+            continue;
+        }
+        let kids = v[3].as_ref().map(items).unwrap_or_default();
+        stack.extend(kids.into_iter().rev().map(|k| (k, depth + 1)));
+    }
+    out
 }
 
 /// The app's focused window, else its main window, else its first window.

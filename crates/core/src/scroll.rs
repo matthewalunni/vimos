@@ -1,4 +1,4 @@
-use crate::{Key, Rect, generate_labels};
+use crate::{DEFAULT_LINE, Key, Rect, generate_labels};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ScrollAreaId(pub u64);
@@ -7,15 +7,40 @@ pub struct ScrollAreaId(pub u64);
 pub struct ScrollArea {
     pub id: ScrollAreaId,
     pub frame: Rect,
+    /// Only the mouse wheel moves it: arrow keys would go elsewhere (a text field), so
+    /// `j`/`k`/`h`/`l` scroll by the configured line, it isn't given focus and can't be
+    /// searched.
+    pub wheel_only: bool,
+}
+
+/// Frames of panes, with any pane that also covers a full-height sidebar inside it cut
+/// down to the part beside that sidebar. Catalyst apps (Messages) report the chat pane
+/// as the whole window, under the conversation list.
+pub fn uncover_sidebars(frames: &[Rect]) -> Vec<Rect> {
+    const SLACK: f64 = 12.0;
+    frames
+        .iter()
+        .map(|a| {
+            let (mut left, mut right) = (a.x, a.x + a.w);
+            for b in frames {
+                let inside = b.x >= a.x - SLACK && b.x + b.w <= a.x + a.w + SLACK && b.y >= a.y - SLACK && b.y + b.h <= a.y + a.h + SLACK;
+                if b == a || !inside || b.h < a.h * 0.8 || b.w > a.w * 0.6 {
+                    continue;
+                }
+                if (b.x - a.x).abs() <= SLACK {
+                    left = left.max(b.x + b.w);
+                } else if (b.x + b.w - (a.x + a.w)).abs() <= SLACK {
+                    right = right.min(b.x);
+                }
+            }
+            Rect { x: left, w: (right - left).max(0.0), ..*a }
+        })
+        .collect()
 }
 
 /// The stand-in pane for an app that reports no scroll areas (Messages): the whole
 /// focused window, scrolled with wheel events at its centre.
 pub const WINDOW_AREA: ScrollAreaId = ScrollAreaId(u64::MAX);
-
-/// How far `j`/`k`/`h`/`l` scroll in the whole-window fallback, where arrow keys would
-/// only move a text cursor.
-pub const LINE_STEP: f64 = 40.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
@@ -50,9 +75,8 @@ pub enum ScrollOutcome {
 pub struct ScrollMode {
     areas: Vec<ScrollArea>,
     state: State,
-    /// Whole-window fallback: every key scrolls with the wheel, and there is nothing to
-    /// search.
-    wheel_only: bool,
+    /// How far `j`/`k`/`h`/`l` scroll in a wheel-only pane.
+    line: f64,
 }
 
 enum State {
@@ -79,17 +103,22 @@ impl ScrollMode {
                 State::Picking { labels, typed: String::new() }
             }
         };
-        let mode = ScrollMode { areas, state, wheel_only: false };
+        let mode = ScrollMode { areas, state, line: DEFAULT_LINE };
         let outcome = mode.current();
         (mode, outcome)
     }
 
     /// The fallback for an app with no scroll areas: scrolls the whole `window` frame.
     pub fn window(window: Rect) -> (ScrollMode, ScrollOutcome) {
-        let areas = vec![ScrollArea { id: WINDOW_AREA, frame: window }];
-        let mode = ScrollMode { areas, state: State::Active { index: 0, pending_g: false }, wheel_only: true };
+        let areas = vec![ScrollArea { id: WINDOW_AREA, frame: window, wheel_only: true }];
+        let mode = ScrollMode { areas, state: State::Active { index: 0, pending_g: false }, line: DEFAULT_LINE };
         let outcome = mode.current();
         (mode, outcome)
+    }
+
+    /// Sets how far `j`/`k`/`h`/`l` scroll in a wheel-only pane (`scroll.line`).
+    pub fn set_line(&mut self, line: f64) {
+        self.line = line;
     }
 
     /// The areas this mode moves between (the window itself in the fallback).
@@ -122,17 +151,17 @@ impl ScrollMode {
                 let was_g = std::mem::take(pending_g);
                 let area = &self.areas[*index];
                 let (id, half) = (area.id, area.frame.h / 2.0);
-                let wheel_only = self.wheel_only;
+                let (wheel_only, line) = (area.wheel_only, self.line);
                 let scroll = |dx, dy| ScrollOutcome::Scroll { area: id, dx, dy };
                 let arrow = |arrow| {
                     if !wheel_only {
                         return ScrollOutcome::Arrow { area: id, arrow };
                     }
                     let (dx, dy) = match arrow {
-                        Arrow::Down => (0.0, LINE_STEP),
-                        Arrow::Up => (0.0, -LINE_STEP),
-                        Arrow::Right => (LINE_STEP, 0.0),
-                        Arrow::Left => (-LINE_STEP, 0.0),
+                        Arrow::Down => (0.0, line),
+                        Arrow::Up => (0.0, -line),
+                        Arrow::Right => (line, 0.0),
+                        Arrow::Left => (-line, 0.0),
                     };
                     ScrollOutcome::Scroll { area: id, dx, dy }
                 };
@@ -187,7 +216,7 @@ mod tests {
 
     const ABC: [char; 3] = ['a', 's', 'd'];
     fn area(id: u64, w: f64, h: f64) -> ScrollArea {
-        ScrollArea { id: ScrollAreaId(id), frame: Rect { x: id as f64 * 1000., y: 0., w, h } }
+        ScrollArea { id: ScrollAreaId(id), frame: Rect { x: id as f64 * 1000., y: 0., w, h }, wheel_only: false }
     }
     fn ch(c: char) -> Key {
         Key::Char { c, shift: false }
@@ -210,14 +239,52 @@ mod tests {
         let (mut m, o) = ScrollMode::window(frame);
         assert_eq!(o, ScrollOutcome::Active { area: WINDOW_AREA });
         let scroll = |dx, dy| ScrollOutcome::Scroll { area: WINDOW_AREA, dx, dy };
-        assert_eq!(m.on_key(ch('j')), scroll(0., LINE_STEP));
-        assert_eq!(m.on_key(ch('k')), scroll(0., -LINE_STEP));
-        assert_eq!(m.on_key(ch('h')), scroll(-LINE_STEP, 0.));
-        assert_eq!(m.on_key(ch('l')), scroll(LINE_STEP, 0.));
+        assert_eq!(m.on_key(ch('j')), scroll(0., DEFAULT_LINE));
+        assert_eq!(m.on_key(ch('k')), scroll(0., -DEFAULT_LINE));
+        assert_eq!(m.on_key(ch('h')), scroll(-DEFAULT_LINE, 0.));
+        assert_eq!(m.on_key(ch('l')), scroll(DEFAULT_LINE, 0.));
         assert_eq!(m.on_key(ch('d')), scroll(0., 400.));
         assert_eq!(m.on_key(ch('/')), ScrollOutcome::Active { area: WINDOW_AREA }, "nothing to search");
         assert_eq!(m.on_key(Key::Char { c: 'G', shift: true }), ScrollOutcome::ScrollTo { area: WINDOW_AREA, edge: Edge::Bottom });
         assert_eq!(m.on_key(Key::Tab), ScrollOutcome::Active { area: WINDOW_AREA });
+    }
+
+    #[test]
+    fn wheel_only_pane_scrolls_j_with_the_wheel_and_others_still_arrow() {
+        let chat = ScrollArea { wheel_only: true, ..area(2, 600., 800.) };
+        let (mut m, _) = ScrollMode::new(vec![area(1, 800., 900.), chat], Some(ScrollAreaId(1)), &ABC);
+        assert_eq!(m.on_key(ch('j')), ScrollOutcome::Arrow { area: ScrollAreaId(1), arrow: Arrow::Down });
+        m.on_key(Key::Tab);
+        assert_eq!(m.on_key(ch('j')), ScrollOutcome::Scroll { area: ScrollAreaId(2), dx: 0., dy: DEFAULT_LINE });
+        assert_eq!(m.on_key(ch('/')), ScrollOutcome::Active { area: ScrollAreaId(2) });
+    }
+
+    fn r(x: f64, y: f64, w: f64, h: f64) -> Rect {
+        Rect { x, y, w, h }
+    }
+
+    #[test]
+    fn chat_pane_under_a_sidebar_is_cut_to_beside_it() {
+        // Messages: the chat reports the whole window; the conversation list sits inside
+        // it on the left, a little inset.
+        let window_wide = r(2932., 1480., 948., 1029.);
+        let sidebar = r(2940., 1488., 320., 1013.);
+        assert_eq!(uncover_sidebars(&[sidebar, window_wide]), vec![sidebar, r(3260., 1480., 620., 1029.)]);
+    }
+
+    #[test]
+    fn sidebar_on_the_right_cuts_from_the_right() {
+        let out = uncover_sidebars(&[r(0., 0., 1000., 800.), r(700., 0., 300., 800.)]);
+        assert_eq!(out[0], r(0., 0., 700., 800.));
+    }
+
+    #[test]
+    fn side_by_side_and_short_panes_are_left_alone() {
+        let side_by_side = [r(0., 0., 300., 800.), r(300., 0., 700., 800.)];
+        assert_eq!(uncover_sidebars(&side_by_side), side_by_side.to_vec());
+        // A short strip (a toolbar's scroller) inside a pane doesn't cut it.
+        let strip = [r(0., 0., 1000., 800.), r(0., 0., 300., 100.)];
+        assert_eq!(uncover_sidebars(&strip), strip.to_vec());
     }
 
     #[test]

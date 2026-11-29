@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use vimos_core::{
     Config, DEFAULT_MERGE_IOU, Element, ElementId, GridMode, GridOutcome, HintMode, HintOutcome, Key, Rect, ScrollArea,
-    ScrollAreaId, ScrollMode, ScrollOutcome, Search, SearchOutcome, WINDOW_AREA, collapse_rows, merge_overlapping, visible,
+    ScrollAreaId, ScrollMode, ScrollOutcome, Search, SearchOutcome, collapse_rows, merge_overlapping, visible,
 };
 use vimos_platform::{CaptureEvent, Platform, WindowInfo};
 
@@ -157,8 +157,9 @@ impl<P: Platform> Controller<P> {
         let areas = self.platform.scroll_areas(&window)?;
         let focused = self.platform.focused_scroll_area(&window);
         // Some apps (Messages) report no scroll areas; scroll the whole window instead.
-        let (mode, outcome) =
+        let (mut mode, outcome) =
             if areas.is_empty() { ScrollMode::window(window.frame) } else { ScrollMode::new(areas, focused, &self.config.alphabet()) };
+        mode.set_line(self.config.scroll.line);
         if outcome == ScrollOutcome::Exit {
             return Ok(());
         }
@@ -268,8 +269,8 @@ impl<P: Platform> Controller<P> {
                 }
                 match area_of(area) {
                     Some(a) => {
-                        // The whole-window stand-in has no element to focus.
-                        let focused = if newly && a.id != WINDOW_AREA { self.platform.focus_area(&a) } else { Ok(()) };
+                        // A wheel-only pane is left unfocused, so typing still goes where it did.
+                        let focused = if newly && !a.wheel_only { self.platform.focus_area(&a) } else { Ok(()) };
                         self.platform.overlay().show_outline(a.frame);
                         focused
                     }

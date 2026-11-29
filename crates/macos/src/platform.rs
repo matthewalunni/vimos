@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
-use vimos_core::{Action, Arrow, Edge, Element, ElementId, Prefer, Rect, ScrollArea, ScrollAreaId, SearchItem};
+use vimos_core::{Action, Arrow, Edge, Element, ElementId, Prefer, Rect, ScrollArea, ScrollAreaId, SearchItem, uncover_sidebars};
 use vimos_platform::{KeyCapture, Overlay, Platform, PlatformError, Result, WindowInfo};
 
 /// A scan finding fewer than this in a just-primed Electron app triggers one retry.
@@ -183,12 +183,23 @@ impl Platform for MacPlatform {
 
     fn scroll_areas(&self, _w: &WindowInfo) -> Result<Vec<ScrollArea>> {
         let scan = self.scan_last()?;
+        // No scroll areas: look for Catalyst panes, which only the wheel can move.
+        let (found, wheel_only) = if scan.scroll_areas.is_empty() {
+            let last = self.last.borrow();
+            let window = last.window.as_ref().ok_or(PlatformError::NoFocusedWindow)?;
+            let frame = ax::frame(window).ok_or(PlatformError::NoFocusedWindow)?;
+            let groups = ax::page_scroll_groups(window, frame);
+            let frames = uncover_sidebars(&groups.iter().map(|(_, f)| *f).collect::<Vec<_>>());
+            (groups.into_iter().zip(frames).map(|((el, _), f)| (el, f)).collect(), true)
+        } else {
+            (scan.scroll_areas, false)
+        };
         let mut last = self.last.borrow_mut();
         last.areas.clear();
         let mut out = Vec::new();
-        for (i, (el, frame)) in scan.scroll_areas.into_iter().enumerate() {
+        for (i, (el, frame)) in found.into_iter().enumerate() {
             last.areas.push(el);
-            out.push(ScrollArea { id: ScrollAreaId(i as u64), frame });
+            out.push(ScrollArea { id: ScrollAreaId(i as u64), frame, wheel_only });
         }
         Ok(out)
     }
