@@ -337,3 +337,18 @@ The Slack numbers still need to be checked on a machine with Slack.**
   CF wrapping helpers. **Decision: the macOS backend stays in Rust.** The Swift fallback
   isn't needed.
 - The terminal already had Accessibility permission. `AXIsProcessTrusted()` returned true.
+
+## Addendum (2026-11-28): row movement, search, grid — approved by Matt
+
+### `j`/`k` move a row
+- In scroll mode, `j`/`k`/`h`/`l` send Down/Up/Left/Right arrow keys to the app instead of pixel scrolls. In lists the selection moves one row and the view follows; in text and web views they scroll one line.
+- When scroll mode activates a pane (start, picking, `Tab`), vimos gives it keyboard focus (`AXFocused` on its table/outline/list/text/web child, else on the pane), so arrows reach it.
+- `d`/`u`, `gg`/`G` keep scrolling the view. Synthetic arrows carry a marker so vimos's own key capture lets them through.
+
+### `/` search (nvim-like), inside scroll mode
+- `/` opens a one-line prompt at the bottom of the active pane. Every item in that pane whose text contains the query is outlined as you type, including rows scrolled out of view; the current match is outlined more strongly. Smartcase: case-insensitive unless the query has a capital.
+- `Enter` confirms: scrolls the current match into view and selects it (like a single click). `n`/`N` go to the next/previous match, wrapping. `Esc` clears the search (a second `Esc` leaves scroll mode). Other keys keep working as scroll-mode keys while a confirmed search stays available for `n`/`N`.
+- An item's text is its title, value or description; a table row's text is all of its descendants' text joined. Searching scans the whole pane (slower than a hint scan), only when `/` is pressed.
+
+### Grid mode (`alt-/`)
+- The focused window splits into a 3×3 grid lettered `q w e` / `a s d` / `z x c`. Each key zooms into that cell with a fresh 3×3; `Backspace` zooms back out. `Space` clicks the current cell's centre, `Shift+Space` right-clicks, `Esc` cancels. Same 10 s idle timeout as hint mode.
