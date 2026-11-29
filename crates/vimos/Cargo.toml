@@ -7,3 +7,9 @@ publish = false
 [dependencies]
 vimos-core = { path = "../core" }
 vimos-platform = { path = "../platform" }
+vimos-macos = { path = "../macos" }
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+dispatch2 = "0.3"
+block2 = "0.6"

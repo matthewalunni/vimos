@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use vimos_core::{
     Config, DEFAULT_MERGE_IOU, Element, ElementId, HintMode, HintOutcome, Rect, ScrollArea, ScrollAreaId, ScrollMode,
-    ScrollOutcome, merge_overlapping, visible,
+    ScrollOutcome, collapse_rows, merge_overlapping, visible,
 };
 use vimos_platform::{CaptureEvent, Platform, WindowInfo};
 
@@ -94,7 +94,7 @@ impl<P: Platform> Controller<P> {
     fn start_hint(&mut self) -> vimos_platform::Result<()> {
         let window = self.platform.focused_window()?;
         let found = self.platform.actionable_elements(&window)?;
-        let elements = merge_overlapping(visible(found, window.frame), DEFAULT_MERGE_IOU);
+        let elements = collapse_rows(merge_overlapping(visible(found, window.frame), DEFAULT_MERGE_IOU));
         let (mode, outcome) = HintMode::new(&elements, &self.config.alphabet());
         if outcome == HintOutcome::Cancel {
             return Ok(());

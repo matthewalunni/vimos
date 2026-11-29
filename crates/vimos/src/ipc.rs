@@ -44,6 +44,7 @@ pub fn listen_at(path: &Path, on_command: impl Fn(Command) + Send + 'static) -> 
             if BufReader::new(stream).read_line(&mut line).is_ok() {
                 match parse_command(&line) {
                     Some(c) => on_command(c),
+                    None if line.trim().is_empty() => {}
                     None => eprintln!("vimos: unknown command {:?}", line.trim()),
                 }
             }

@@ -1,0 +1,210 @@
+//! `Platform` for macOS: Accessibility for elements and actions, synthesized input,
+//! an overlay panel and an event tap. Everything here runs on the main thread.
+use crate::ax::{self, PRIME_TIMEOUT, SCAN_TIMEOUT};
+use crate::capture::Capture;
+use crate::input;
+use crate::overlay::MacOverlay;
+use core_foundation::base::CFType;
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSApplicationActivationOptions, NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::time::Duration;
+use vimos_core::{Action, Edge, Element, ElementId, Prefer, Rect, ScrollArea, ScrollAreaId};
+use vimos_platform::{KeyCapture, Overlay, Platform, PlatformError, Result, WindowInfo};
+
+/// A scan finding fewer than this in a just-primed Electron app triggers one retry.
+const RETRY_BELOW: usize = 5;
+const RETRY_WAIT: Duration = Duration::from_millis(300);
+
+#[derive(Default)]
+struct Last {
+    pid: i32,
+    app: Option<CFType>,
+    window: Option<CFType>,
+    elements: Vec<CFType>,
+    areas: Vec<CFType>,
+}
+
+pub struct MacPlatform {
+    overlay: MacOverlay,
+    capture: Capture,
+    last: RefCell<Last>,
+    electron: RefCell<HashMap<i32, bool>>,
+    primed: RefCell<HashSet<i32>>,
+    retried: RefCell<HashSet<i32>>,
+}
+
+impl MacPlatform {
+    pub fn new(mtm: MainThreadMarker, font_size: f64) -> Result<MacPlatform> {
+        if !ax::is_trusted() {
+            return Err(PlatformError::NotTrusted);
+        }
+        Ok(MacPlatform {
+            overlay: MacOverlay::new(mtm, font_size),
+            capture: Capture::new()?,
+            last: RefCell::default(),
+            electron: RefCell::default(),
+            primed: RefCell::default(),
+            retried: RefCell::default(),
+        })
+    }
+
+    pub fn set_font_size(&mut self, size: f64) {
+        self.overlay.set_font_size(size);
+    }
+
+    /// The app the last scan looked at.
+    pub fn current_pid(&self) -> i32 {
+        self.last.borrow().pid
+    }
+
+    fn is_electron(&self, pid: i32) -> bool {
+        *self.electron.borrow_mut().entry(pid).or_insert_with(|| {
+            NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+                .and_then(|app| app.bundleURL())
+                .and_then(|url| url.path())
+                .is_some_and(|p| Path::new(&p.to_string()).join("Contents/Frameworks/Electron Framework.framework").exists())
+        })
+    }
+
+    /// Asks an Electron app to expose its accessibility tree. It takes effect the next
+    /// time the app is activated (see the spec's spike findings).
+    pub fn prime(&self, pid: i32) {
+        if !self.is_electron(pid) || self.primed.borrow().contains(&pid) {
+            return;
+        }
+        let app = ax::app_element(pid, PRIME_TIMEOUT);
+        if ax::set_bool(&app, "AXManualAccessibility", true) == 0 {
+            self.primed.borrow_mut().insert(pid);
+        }
+    }
+
+    /// Primes every running regular app that is built on Electron.
+    pub fn prime_running(&self) {
+        for app in NSWorkspace::sharedWorkspace().runningApplications().iter() {
+            if app.activationPolicy() == NSApplicationActivationPolicy::Regular {
+                self.prime(app.processIdentifier());
+            }
+        }
+    }
+
+    fn element(&self, id: ElementId) -> Option<CFType> {
+        self.last.borrow().elements.get(id.0 as usize).cloned()
+    }
+
+    fn scan_last(&self) -> Result<ax::Scan> {
+        let last = self.last.borrow();
+        let window = last.window.as_ref().ok_or(PlatformError::NoFocusedWindow)?;
+        let frame = ax::frame(window).ok_or(PlatformError::NoFocusedWindow)?;
+        Ok(ax::scan(window, frame))
+    }
+}
+
+impl Platform for MacPlatform {
+    fn focused_window(&self) -> Result<WindowInfo> {
+        let front = NSWorkspace::sharedWorkspace().frontmostApplication().ok_or(PlatformError::NoFocusedWindow)?;
+        let pid = front.processIdentifier();
+        self.prime(pid);
+        let app = ax::app_element(pid, SCAN_TIMEOUT);
+        let window = ax::window_of(&app).ok_or(PlatformError::NoFocusedWindow)?;
+        let frame = ax::frame(&window).ok_or(PlatformError::NoFocusedWindow)?;
+        let app_id = front.bundleIdentifier().map(|s| s.to_string()).unwrap_or_default();
+        *self.last.borrow_mut() = Last { pid, app: Some(app), window: Some(window), ..Last::default() };
+        Ok(WindowInfo { app_id, frame })
+    }
+
+    fn actionable_elements(&self, _w: &WindowInfo) -> Result<Vec<Element>> {
+        let mut scan = self.scan_last()?;
+        let pid = self.last.borrow().pid;
+        if scan.actionable.len() < RETRY_BELOW && self.is_electron(pid) && self.retried.borrow_mut().insert(pid) {
+            // Only nudge an app that is already frontmost, so focus can't move.
+            if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid).filter(|a| a.isActive()) {
+                app.activateWithOptions(NSApplicationActivationOptions::empty());
+                std::thread::sleep(RETRY_WAIT);
+                let window = self.last.borrow().app.as_ref().and_then(ax::window_of);
+                if let Some(window) = window {
+                    self.last.borrow_mut().window = Some(window);
+                }
+                scan = self.scan_last()?;
+            }
+        }
+        let mut last = self.last.borrow_mut();
+        last.elements.clear();
+        let mut out = Vec::with_capacity(scan.actionable.len());
+        for (i, f) in scan.actionable.into_iter().enumerate() {
+            last.elements.push(f.element);
+            out.push(Element { id: ElementId(i as u64), role: f.role, frame: f.frame, pressable: f.pressable });
+        }
+        Ok(out)
+    }
+
+    fn scroll_areas(&self, _w: &WindowInfo) -> Result<Vec<ScrollArea>> {
+        let scan = self.scan_last()?;
+        let mut last = self.last.borrow_mut();
+        last.areas.clear();
+        let mut out = Vec::new();
+        for (i, (el, frame)) in scan.scroll_areas.into_iter().enumerate() {
+            last.areas.push(el);
+            out.push(ScrollArea { id: ScrollAreaId(i as u64), frame });
+        }
+        Ok(out)
+    }
+
+    fn focused_scroll_area(&self, w: &WindowInfo) -> Option<ScrollAreaId> {
+        let focused = self.last.borrow().app.as_ref().and_then(|a| ax::attr(a, "AXFocusedUIElement"))?;
+        let f = ax::frame(&focused)?;
+        let (cx, cy) = (f.x + f.w / 2.0, f.y + f.h / 2.0);
+        let areas = self.scroll_areas(w).ok()?;
+        areas
+            .iter()
+            .filter(|a| cx >= a.frame.x && cx <= a.frame.x + a.frame.w && cy >= a.frame.y && cy <= a.frame.y + a.frame.h)
+            .min_by(|a, b| a.frame.area().total_cmp(&b.frame.area()))
+            .map(|a| a.id)
+    }
+
+    fn perform(&self, _w: &WindowInfo, e: &Element, action: Action, prefer: Prefer) -> Result<()> {
+        let at = input::center(e.frame);
+        let el = self.element(e.id);
+        match action {
+            Action::RightClick => input::click(at, true),
+            Action::Focus => {
+                if el.as_ref().is_none_or(|el| ax::set_bool(el, "AXFocused", true) != 0) {
+                    input::click(at, false);
+                }
+            }
+            Action::Activate => {
+                let pressed = prefer == Prefer::Press && e.pressable && el.as_ref().is_some_and(|el| ax::perform(el, "AXPress"));
+                if !pressed {
+                    input::click(at, false);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn scroll(&self, area: &ScrollArea, dx: f64, dy: f64) -> Result<()> {
+        input::scroll_at(input::center(area.frame), dx, dy);
+        Ok(())
+    }
+
+    fn scroll_to(&self, area: &ScrollArea, edge: Edge) -> Result<()> {
+        input::scroll_to(input::center(area.frame), edge);
+        Ok(())
+    }
+
+    fn overlay(&self) -> &dyn Overlay {
+        &self.overlay
+    }
+
+    fn key_capture(&self) -> &dyn KeyCapture {
+        &self.capture
+    }
+}
+
+/// One line per element for `vimos dump`.
+pub fn describe(e: &Element) -> String {
+    let Rect { x, y, w, h } = e.frame;
+    format!("{:?} at ({x:.0},{y:.0}) {w:.0}x{h:.0}{}", e.role, if e.pressable { " press" } else { "" })
+}

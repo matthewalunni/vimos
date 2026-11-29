@@ -1,4 +1,9 @@
 //! macOS backend for vimos.
+pub mod ax;
+pub mod capture;
 pub mod coords;
+pub mod input;
 pub mod keys;
+pub mod overlay;
+pub mod platform;
 pub mod roles;

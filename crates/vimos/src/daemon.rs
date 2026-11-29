@@ -1,0 +1,114 @@
+//! `vimos daemon`: an accessory NSApplication on the main thread. Socket commands, key
+//! capture and workspace notifications all hop onto the main queue to reach the controller.
+use crate::config_path::config_path;
+use crate::controller::{Command, Controller};
+use crate::ipc;
+use block2::RcBlock;
+use dispatch2::{DispatchQueue, DispatchTime};
+use objc2::MainThreadMarker;
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace, NSWorkspaceApplicationKey,
+    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidLaunchApplicationNotification,
+};
+use objc2_foundation::{NSNotification, NSOperationQueue};
+use std::cell::RefCell;
+use std::ptr::NonNull;
+use std::sync::Arc;
+use std::time::Duration;
+use vimos_core::{Config, HINT_IDLE_TIMEOUT};
+use vimos_macos::platform::MacPlatform;
+use vimos_platform::CaptureEvent;
+
+thread_local! {
+    static CONTROLLER: RefCell<Option<Controller<MacPlatform>>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` on the controller (main thread only), then re-arms the hint idle timer.
+fn with_controller(f: impl FnOnce(&mut Controller<MacPlatform>) + Send + 'static) {
+    run_on_controller(Box::new(f));
+}
+
+type Job = Box<dyn FnOnce(&mut Controller<MacPlatform>) + Send>;
+
+fn run_on_controller(f: Job) {
+    CONTROLLER.with(|cell| {
+        let Ok(mut guard) = cell.try_borrow_mut() else {
+            // Re-entered from inside the controller: try again on the next turn.
+            DispatchQueue::main().exec_async(move || run_on_controller(f));
+            return;
+        };
+        if let Some(c) = guard.as_mut() {
+            f(c);
+            if let Some(g) = c.hint_idle_generation() {
+                let when = DispatchTime::try_from(HINT_IDLE_TIMEOUT).unwrap_or(DispatchTime::NOW);
+                let _ = DispatchQueue::main().after(when, move || with_controller(move |c| c.on_idle(g)));
+            }
+        }
+    });
+}
+
+fn load_config() -> Config {
+    let path = config_path();
+    let (config, warnings) = Config::load(&path);
+    for w in warnings {
+        eprintln!("vimos: {}: {w}", path.display());
+    }
+    config
+}
+
+fn handle(c: &mut Controller<MacPlatform>, command: Command) {
+    if command == Command::Reload {
+        c.set_config(load_config());
+        eprintln!("vimos: config reloaded");
+    }
+    c.command(command);
+}
+
+pub fn run() -> Result<(), String> {
+    let mtm = MainThreadMarker::new().ok_or("vimos daemon must run on the main thread")?;
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+
+    let config = load_config();
+    let platform = MacPlatform::new(mtm, config.hint.font_size).map_err(|e| {
+        format!("{e}. Grant Accessibility to the app running vimos (System Settings → Privacy & Security → Accessibility).")
+    })?;
+    platform.prime_running();
+
+    let sink = Arc::new(|e: CaptureEvent| DispatchQueue::main().exec_async(move || with_controller(move |c| c.on_event(e))));
+    CONTROLLER.with(|cell| *cell.borrow_mut() = Some(Controller::new(platform, config, sink)));
+
+    ipc::listen(|command| DispatchQueue::main().exec_async(move || with_controller(move |c| handle(c, command))))
+        .map_err(|e| format!("can't listen on {}: {e}", ipc::socket_path().display()))?;
+
+    let center = NSWorkspace::sharedWorkspace().notificationCenter();
+    let main_queue = NSOperationQueue::mainQueue();
+    let on_activate = RcBlock::new(|n: NonNull<NSNotification>| {
+        let n = unsafe { n.as_ref() };
+        let pid = n
+            .userInfo()
+            .and_then(|info| info.objectForKey(unsafe { NSWorkspaceApplicationKey }))
+            .and_then(|app| app.downcast::<NSRunningApplication>().ok())
+            .map(|app| app.processIdentifier());
+        with_controller(move |c| {
+            if pid != Some(c.platform().current_pid()) {
+                c.on_event(CaptureEvent::FocusChanged);
+            }
+        });
+    });
+    let on_launch = RcBlock::new(|_n: NonNull<NSNotification>| {
+        let when = DispatchTime::try_from(Duration::from_secs(1)).unwrap_or(DispatchTime::NOW);
+        let _ = DispatchQueue::main().after(when, || with_controller(|c| c.platform().prime_running()));
+    });
+    let tokens = unsafe {
+        [
+            center.addObserverForName_object_queue_usingBlock(Some(NSWorkspaceDidActivateApplicationNotification), None, Some(&main_queue), &on_activate),
+            center.addObserverForName_object_queue_usingBlock(Some(NSWorkspaceDidLaunchApplicationNotification), None, Some(&main_queue), &on_launch),
+        ]
+    };
+
+    eprintln!("vimos: daemon running, listening on {}", ipc::socket_path().display());
+    app.run();
+    drop(tokens);
+    Ok(())
+}

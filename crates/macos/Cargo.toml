@@ -7,3 +7,9 @@ publish = false
 [dependencies]
 vimos-core = { path = "../core" }
 vimos-platform = { path = "../platform" }
+accessibility-sys = "0.2"
+core-foundation = "0.10"
+core-graphics = { version = "0.25", features = ["highsierra"] }
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
