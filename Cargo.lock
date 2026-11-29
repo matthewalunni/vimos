@@ -162,6 +162,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "vimos-macos"
+version = "0.1.0"
+dependencies = [
+ "vimos-core",
+ "vimos-platform",
+]
+
+[[package]]
 name = "vimos-platform"
 version = "0.1.0"
 dependencies = [
