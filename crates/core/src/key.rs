@@ -5,5 +5,6 @@ pub enum Key {
     Esc,
     Backspace,
     Tab,
+    Enter,
     Other,
 }

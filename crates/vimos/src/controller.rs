@@ -116,7 +116,7 @@ impl<P: Platform> Controller<P> {
         let window = self.platform.focused_window()?;
         let areas = self.platform.scroll_areas(&window)?;
         let focused = self.platform.focused_scroll_area(&window);
-        let (mode, outcome) = ScrollMode::new(areas.clone(), focused, self.config.scroll.line, &self.config.alphabet());
+        let (mode, outcome) = ScrollMode::new(areas.clone(), focused, &self.config.alphabet());
         if outcome == ScrollOutcome::Exit {
             return Ok(());
         }

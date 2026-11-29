@@ -78,7 +78,7 @@ impl HintMode {
                 }
                 self.progress()
             }
-            Key::Tab | Key::Other => self.progress(),
+            Key::Tab | Key::Enter | Key::Other => self.progress(),
         }
     }
 
