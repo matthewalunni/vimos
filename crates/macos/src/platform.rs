@@ -4,6 +4,7 @@ use crate::ax::{self, PRIME_TIMEOUT, SCAN_TIMEOUT};
 use crate::capture::Capture;
 use crate::input;
 use crate::overlay::MacOverlay;
+use crate::roles::press_first;
 use core_foundation::base::CFType;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplicationActivationOptions, NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
@@ -109,7 +110,11 @@ impl Platform for MacPlatform {
         let pid = front.processIdentifier();
         self.prime(pid);
         let app = ax::app_element(pid, SCAN_TIMEOUT);
-        let window = ax::window_of(&app).ok_or(PlatformError::NoFocusedWindow)?;
+        // Slow apps (Messages) can miss the short timeout on the first call; give the
+        // window lookup one longer try before giving up.
+        let window = ax::window_of(&app)
+            .or_else(|| ax::window_of(&ax::app_element(pid, PRIME_TIMEOUT)))
+            .ok_or(PlatformError::NoFocusedWindow)?;
         let frame = ax::frame(&window).ok_or(PlatformError::NoFocusedWindow)?;
         let app_id = front.bundleIdentifier().map(|s| s.to_string()).unwrap_or_default();
         *self.last.borrow_mut() = Last { pid, app: Some(app), window: Some(window), ..Last::default() };
@@ -176,7 +181,7 @@ impl Platform for MacPlatform {
                 }
             }
             Action::Activate => {
-                let pressed = prefer == Prefer::Press && e.pressable && el.as_ref().is_some_and(|el| ax::perform(el, "AXPress"));
+                let pressed = prefer == Prefer::Press && press_first(e.role) && el.as_ref().is_some_and(|el| ax::perform(el, "AXPress"));
                 if !pressed {
                     input::click(at, false);
                 }
