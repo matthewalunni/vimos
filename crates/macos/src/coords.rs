@@ -2,7 +2,11 @@
 use vimos_core::Rect;
 
 pub fn ax_to_cocoa(r: Rect, primary_height: f64) -> Rect {
-    Rect { x: r.x, y: primary_height - (r.y + r.h), ..r }
+    Rect {
+        x: r.x,
+        y: primary_height - (r.y + r.h),
+        ..r
+    }
 }
 
 /// Bottom-left of a label placed at `el`'s top-left corner, in the local coordinates of a
@@ -35,24 +39,62 @@ mod tests {
     #[test]
     fn ax_rect_to_cocoa_flips_against_primary_height() {
         // Primary screen 1117 tall. A window 25 pt below the top (under the menu bar).
-        let ax = Rect { x: 100., y: 25., w: 800., h: 600. };
-        assert_eq!(ax_to_cocoa(ax, 1117.), Rect { x: 100., y: 492., w: 800., h: 600. });
+        let ax = Rect {
+            x: 100.,
+            y: 25.,
+            w: 800.,
+            h: 600.,
+        };
+        assert_eq!(
+            ax_to_cocoa(ax, 1117.),
+            Rect {
+                x: 100.,
+                y: 492.,
+                w: 800.,
+                h: 600.
+            }
+        );
         // A window on a screen above the primary one has negative AX y.
-        let above = Rect { x: 0., y: -900., w: 500., h: 400. };
+        let above = Rect {
+            x: 0.,
+            y: -900.,
+            w: 500.,
+            h: 400.,
+        };
         assert_eq!(ax_to_cocoa(above, 1117.).y, 1617.);
     }
 
     #[test]
     fn label_sits_at_element_top_left() {
-        let window = Rect { x: 100., y: 50., w: 800., h: 600. };
-        let el = Rect { x: 150., y: 80., w: 60., h: 20. };
+        let window = Rect {
+            x: 100.,
+            y: 50.,
+            w: 800.,
+            h: 600.,
+        };
+        let el = Rect {
+            x: 150.,
+            y: 80.,
+            w: 60.,
+            h: 20.,
+        };
         assert_eq!(label_origin_in(window, el, 18.), (50., 552.));
     }
 
     #[test]
     fn label_is_clamped_inside_the_panel() {
-        let window = Rect { x: 0., y: 0., w: 800., h: 600. };
-        let el = Rect { x: -20., y: 595., w: 60., h: 20. };
+        let window = Rect {
+            x: 0.,
+            y: 0.,
+            w: 800.,
+            h: 600.,
+        };
+        let el = Rect {
+            x: -20.,
+            y: 595.,
+            w: 60.,
+            h: 20.,
+        };
         assert_eq!(label_origin_in(window, el, 18.), (0., 0.));
     }
 

@@ -2,8 +2,9 @@
 //! against a fake backend; the daemon owns one and feeds it commands and capture events.
 use std::sync::Arc;
 use vimos_core::{
-    Config, DEFAULT_MERGE_IOU, Element, ElementId, GridMode, GridOutcome, HintMode, HintOutcome, Key, Rect, ScrollArea,
-    ScrollAreaId, ScrollMode, ScrollOutcome, Search, SearchOutcome, collapse_rows, merge_overlapping, visible,
+    Config, DEFAULT_MERGE_IOU, Element, ElementId, GridMode, GridOutcome, HintMode, HintOutcome,
+    Key, Rect, ScrollArea, ScrollAreaId, ScrollMode, ScrollOutcome, Search, SearchOutcome,
+    collapse_rows, merge_overlapping, visible,
 };
 use vimos_platform::{CaptureEvent, Platform, WindowInfo};
 
@@ -19,9 +20,20 @@ pub type EventSink = Arc<dyn Fn(CaptureEvent) + Send + Sync>;
 
 enum Mode {
     Idle,
-    Hint { mode: HintMode, window: WindowInfo, elements: Vec<Element> },
-    Scroll { mode: ScrollMode, areas: Vec<ScrollArea>, active: Option<ScrollAreaId>, search: Option<Search> },
-    Grid { mode: GridMode },
+    Hint {
+        mode: HintMode,
+        window: WindowInfo,
+        elements: Vec<Element>,
+    },
+    Scroll {
+        mode: ScrollMode,
+        areas: Vec<ScrollArea>,
+        active: Option<ScrollAreaId>,
+        search: Option<Search>,
+    },
+    Grid {
+        mode: GridMode,
+    },
 }
 
 pub struct Controller<P: Platform> {
@@ -34,7 +46,13 @@ pub struct Controller<P: Platform> {
 
 impl<P: Platform> Controller<P> {
     pub fn new(platform: P, config: Config, sink: EventSink) -> Self {
-        Controller { platform, config, sink, mode: Mode::Idle, generation: 0 }
+        Controller {
+            platform,
+            config,
+            sink,
+            mode: Mode::Idle,
+            generation: 0,
+        }
     }
 
     pub fn platform(&self) -> &P {
@@ -84,7 +102,9 @@ impl<P: Platform> Controller<P> {
             self.end();
             return;
         }
-        let CaptureEvent::Key(key) = event else { return };
+        let CaptureEvent::Key(key) = event else {
+            return;
+        };
         self.generation += 1;
         match &mut self.mode {
             Mode::Idle => {}
@@ -99,12 +119,19 @@ impl<P: Platform> Controller<P> {
                         self.apply_search(outcome);
                     }
                     Some(s) => match key {
-                        Key::Char { c: 'n', shift: false } => {
+                        Key::Char {
+                            c: 'n',
+                            shift: false,
+                        } => {
                             if let Some(o) = s.next_match() {
                                 self.apply_search(o);
                             }
                         }
-                        Key::Char { c: 'N', .. } | Key::Char { c: 'n', shift: true } => {
+                        Key::Char { c: 'N', .. }
+                        | Key::Char {
+                            c: 'n',
+                            shift: true,
+                        } => {
                             if let Some(o) = s.prev_match() {
                                 self.apply_search(o);
                             }
@@ -114,7 +141,9 @@ impl<P: Platform> Controller<P> {
                             let outcome = mode.on_key(key);
                             let moves_view = matches!(
                                 outcome,
-                                ScrollOutcome::Arrow { .. } | ScrollOutcome::Scroll { .. } | ScrollOutcome::ScrollTo { .. }
+                                ScrollOutcome::Arrow { .. }
+                                    | ScrollOutcome::Scroll { .. }
+                                    | ScrollOutcome::ScrollTo { .. }
                             );
                             self.apply_scroll(outcome);
                             if moves_view {
@@ -139,12 +168,19 @@ impl<P: Platform> Controller<P> {
     fn start_hint(&mut self) -> vimos_platform::Result<()> {
         let window = self.platform.focused_window()?;
         let found = self.platform.actionable_elements(&window)?;
-        let elements = collapse_rows(merge_overlapping(visible(found, window.frame), DEFAULT_MERGE_IOU));
+        let elements = collapse_rows(merge_overlapping(
+            visible(found, window.frame),
+            DEFAULT_MERGE_IOU,
+        ));
         let (mode, outcome) = HintMode::new(&elements, &self.config.alphabet());
         if outcome == HintOutcome::Cancel {
             return Ok(());
         }
-        self.mode = Mode::Hint { mode, window, elements };
+        self.mode = Mode::Hint {
+            mode,
+            window,
+            elements,
+        };
         self.apply_hint(outcome);
         if matches!(self.mode, Mode::Hint { .. }) {
             self.platform.key_capture().start(self.boxed_sink())?;
@@ -157,14 +193,22 @@ impl<P: Platform> Controller<P> {
         let areas = self.platform.scroll_areas(&window)?;
         let focused = self.platform.focused_scroll_area(&window);
         // No panes of any kind: scroll the whole window instead.
-        let (mut mode, outcome) =
-            if areas.is_empty() { ScrollMode::window(window.frame) } else { ScrollMode::new(areas, focused, &self.config.alphabet()) };
+        let (mut mode, outcome) = if areas.is_empty() {
+            ScrollMode::window(window.frame)
+        } else {
+            ScrollMode::new(areas, focused, &self.config.alphabet())
+        };
         mode.set_line(self.config.scroll.line);
         if outcome == ScrollOutcome::Exit {
             return Ok(());
         }
         let areas = mode.areas().to_vec();
-        self.mode = Mode::Scroll { mode, areas, active: None, search: None };
+        self.mode = Mode::Scroll {
+            mode,
+            areas,
+            active: None,
+            search: None,
+        };
         self.apply_scroll(outcome);
         self.platform.key_capture().start(self.boxed_sink())?;
         Ok(())
@@ -193,17 +237,42 @@ impl<P: Platform> Controller<P> {
     }
 
     fn apply_search(&mut self, outcome: SearchOutcome) {
-        let Mode::Scroll { areas, active, search, .. } = &mut self.mode else { return };
-        let Some(area) = active.and_then(|id| areas.iter().find(|a| a.id == id)).map(|a| a.frame) else { return };
+        let Mode::Scroll {
+            areas,
+            active,
+            search,
+            ..
+        } = &mut self.mode
+        else {
+            return;
+        };
+        let Some(area) = active
+            .and_then(|id| areas.iter().find(|a| a.id == id))
+            .map(|a| a.frame)
+        else {
+            return;
+        };
         match outcome {
-            SearchOutcome::Prompt { query, matches, current } => {
+            SearchOutcome::Prompt {
+                query,
+                matches,
+                current,
+            } => {
                 let Some(s) = search.as_ref() else { return };
-                let frames: Vec<Rect> = matches.iter().filter_map(|id| s.item(*id).map(|i| i.frame)).collect();
+                let frames: Vec<Rect> = matches
+                    .iter()
+                    .filter_map(|id| s.item(*id).map(|i| i.frame))
+                    .collect();
                 let current = current.and_then(|id| s.item(id)).map(|i| i.frame);
-                self.platform.overlay().show_search(area, &format!("/{query}"), &frames, current);
+                self.platform
+                    .overlay()
+                    .show_search(area, &format!("/{query}"), &frames, current);
             }
             SearchOutcome::Jump { id, index, total } => {
-                let query = search.as_ref().map(|s| s.query().to_string()).unwrap_or_default();
+                let query = search
+                    .as_ref()
+                    .map(|s| s.query().to_string())
+                    .unwrap_or_default();
                 let frame = match self.platform.reveal(id) {
                     Ok(f) => f,
                     Err(e) => {
@@ -212,7 +281,9 @@ impl<P: Platform> Controller<P> {
                     }
                 };
                 let prompt = format!("/{query} [{}/{total}]", index + 1);
-                self.platform.overlay().show_search(area, &prompt, &[], frame);
+                self.platform
+                    .overlay()
+                    .show_search(area, &prompt, &[], frame);
             }
             SearchOutcome::Cleared => {
                 *search = None;
@@ -222,7 +293,14 @@ impl<P: Platform> Controller<P> {
     }
 
     fn apply_hint(&mut self, outcome: HintOutcome) {
-        let Mode::Hint { mode, window, elements } = &self.mode else { return };
+        let Mode::Hint {
+            mode,
+            window,
+            elements,
+        } = &self.mode
+        else {
+            return;
+        };
         match outcome {
             HintOutcome::Continue { typed, visible } => {
                 let labels: Vec<(Rect, String)> = mode
@@ -234,7 +312,10 @@ impl<P: Platform> Controller<P> {
                 self.platform.overlay().show_labels(&labels, &typed);
             }
             HintOutcome::Act { id, action } => {
-                let (window, element) = (window.clone(), elements.iter().find(|e| e.id == id).cloned());
+                let (window, element) = (
+                    window.clone(),
+                    elements.iter().find(|e| e.id == id).cloned(),
+                );
                 self.end();
                 if let Some(element) = element {
                     let prefer = self.config.prefer_for(&window.app_id);
@@ -248,7 +329,15 @@ impl<P: Platform> Controller<P> {
     }
 
     fn apply_scroll(&mut self, outcome: ScrollOutcome) {
-        let Mode::Scroll { areas, active, search, .. } = &mut self.mode else { return };
+        let Mode::Scroll {
+            areas,
+            active,
+            search,
+            ..
+        } = &mut self.mode
+        else {
+            return;
+        };
         let area_of = |id: ScrollAreaId| areas.iter().find(|a| a.id == id).cloned();
         let result = match outcome {
             ScrollOutcome::Picking { labels, typed } => {
@@ -270,7 +359,11 @@ impl<P: Platform> Controller<P> {
                 match area_of(area) {
                     Some(a) => {
                         // A wheel-only pane is left unfocused, so typing still goes where it did.
-                        let focused = if newly && !a.wheel_only { self.platform.focus_area(&a) } else { Ok(()) };
+                        let focused = if newly && !a.wheel_only {
+                            self.platform.focus_area(&a)
+                        } else {
+                            Ok(())
+                        };
                         self.platform.overlay().show_outline(a.frame);
                         focused
                     }
@@ -278,8 +371,12 @@ impl<P: Platform> Controller<P> {
                 }
             }
             ScrollOutcome::Arrow { arrow, .. } => self.platform.send_arrow(arrow),
-            ScrollOutcome::Scroll { area, dx, dy } => area_of(area).map_or(Ok(()), |a| self.platform.scroll(&a, dx, dy)),
-            ScrollOutcome::ScrollTo { area, edge } => area_of(area).map_or(Ok(()), |a| self.platform.scroll_to(&a, edge)),
+            ScrollOutcome::Scroll { area, dx, dy } => {
+                area_of(area).map_or(Ok(()), |a| self.platform.scroll(&a, dx, dy))
+            }
+            ScrollOutcome::ScrollTo { area, edge } => {
+                area_of(area).map_or(Ok(()), |a| self.platform.scroll_to(&a, edge))
+            }
             ScrollOutcome::StartSearch { area } => match area_of(area) {
                 Some(a) => match self.platform.search_items(&a) {
                     Ok(items) => {
@@ -306,7 +403,11 @@ impl<P: Platform> Controller<P> {
     }
 
     fn redraw_scroll_outline(&mut self) {
-        if let Mode::Scroll { areas, active: Some(id), .. } = &self.mode
+        if let Mode::Scroll {
+            areas,
+            active: Some(id),
+            ..
+        } = &self.mode
             && let Some(a) = areas.iter().find(|a| a.id == *id)
         {
             self.platform.overlay().show_outline(a.frame);

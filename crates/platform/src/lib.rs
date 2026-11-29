@@ -1,7 +1,9 @@
 //! The interface each OS backend (macOS now; Hyprland and Windows later) implements.
 //! The core never sees platform handles: elements and scroll areas carry opaque ids
 //! that the backend resolves.
-use vimos_core::{Action, Arrow, Edge, Element, Key, Prefer, Rect, ScrollArea, ScrollAreaId, SearchItem};
+use vimos_core::{
+    Action, Arrow, Edge, Element, Key, Prefer, Rect, ScrollArea, ScrollAreaId, SearchItem,
+};
 
 pub type Result<T> = std::result::Result<T, PlatformError>;
 

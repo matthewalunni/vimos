@@ -8,12 +8,18 @@ use crate::roles::press_first;
 use crate::rows;
 use core_foundation::base::CFType;
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplicationActivationOptions, NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
+use objc2_app_kit::{
+    NSApplicationActivationOptions, NSApplicationActivationPolicy, NSRunningApplication,
+    NSWorkspace,
+};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
-use vimos_core::{Action, Arrow, Edge, Element, ElementId, Prefer, Rect, ScrollArea, ScrollAreaId, SearchItem, uncover_sidebars};
+use vimos_core::{
+    Action, Arrow, Edge, Element, ElementId, Prefer, Rect, ScrollArea, ScrollAreaId, SearchItem,
+    uncover_sidebars,
+};
 use vimos_platform::{KeyCapture, Overlay, Platform, PlatformError, Result, WindowInfo};
 
 /// A scan finding fewer than this in a just-primed Electron app triggers one retry.
@@ -44,11 +50,17 @@ impl MacPlatform {
     /// or holds one directly.
     fn row_container(&self, area: &ScrollArea) -> Option<CFType> {
         let el = self.last.borrow().areas.get(area.id.0 as usize).cloned()?;
-        let role = |e: &CFType| ax::attr(e, "AXRole").and_then(|r| ax::string(&r)).unwrap_or_default();
+        let role = |e: &CFType| {
+            ax::attr(e, "AXRole")
+                .and_then(|r| ax::string(&r))
+                .unwrap_or_default()
+        };
         if rows::is_row_container(&role(&el)) {
             return Some(el);
         }
-        ax::children(&el).into_iter().find(|c| rows::is_row_container(&role(c)))
+        ax::children(&el)
+            .into_iter()
+            .find(|c| rows::is_row_container(&role(c)))
     }
 
     pub fn new(mtm: MainThreadMarker, font_size: f64) -> Result<MacPlatform> {
@@ -80,7 +92,11 @@ impl MacPlatform {
             NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
                 .and_then(|app| app.bundleURL())
                 .and_then(|url| url.path())
-                .is_some_and(|p| Path::new(&p.to_string()).join("Contents/Frameworks/Electron Framework.framework").exists())
+                .is_some_and(|p| {
+                    Path::new(&p.to_string())
+                        .join("Contents/Frameworks/Electron Framework.framework")
+                        .exists()
+                })
         })
     }
 
@@ -124,20 +140,37 @@ impl MacPlatform {
             .and_then(|a| a.bundleIdentifier())
             .map(|s| s.to_string())
             .unwrap_or_default();
-        *self.last.borrow_mut() = Last { pid, app: Some(app), window: Some(window), ..Last::default() };
+        *self.last.borrow_mut() = Last {
+            pid,
+            app: Some(app),
+            window: Some(window),
+            ..Last::default()
+        };
         Ok(WindowInfo { app_id, frame })
     }
 
     /// Debug: the unpruned tree of the last window.
     pub fn tree(&self, max_nodes: usize) -> Vec<String> {
-        self.last.borrow().window.as_ref().map(|w| ax::debug_tree(w, max_nodes)).unwrap_or_default()
+        self.last
+            .borrow()
+            .window
+            .as_ref()
+            .map(|w| ax::debug_tree(w, max_nodes))
+            .unwrap_or_default()
     }
 
     /// Debug: one timed scan of the last window with its counters.
     pub fn profile(&self) -> String {
         let t = std::time::Instant::now();
         match self.scan_last() {
-            Ok(s) => format!("{} ms, {} nodes, {} press lookups, {} actionable\n{:?}", t.elapsed().as_millis(), s.nodes, s.press_lookups, s.actionable.len(), s.roles),
+            Ok(s) => format!(
+                "{} ms, {} nodes, {} press lookups, {} actionable\n{:?}",
+                t.elapsed().as_millis(),
+                s.nodes,
+                s.press_lookups,
+                s.actionable.len(),
+                s.roles
+            ),
             Err(e) => e.to_string(),
         }
     }
@@ -152,16 +185,23 @@ impl MacPlatform {
 
 impl Platform for MacPlatform {
     fn focused_window(&self) -> Result<WindowInfo> {
-        let front = NSWorkspace::sharedWorkspace().frontmostApplication().ok_or(PlatformError::NoFocusedWindow)?;
+        let front = NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .ok_or(PlatformError::NoFocusedWindow)?;
         self.window_of_pid(front.processIdentifier())
     }
 
     fn actionable_elements(&self, _w: &WindowInfo) -> Result<Vec<Element>> {
         let mut scan = self.scan_last()?;
         let pid = self.last.borrow().pid;
-        if scan.actionable.len() < RETRY_BELOW && self.is_electron(pid) && self.retried.borrow_mut().insert(pid) {
+        if scan.actionable.len() < RETRY_BELOW
+            && self.is_electron(pid)
+            && self.retried.borrow_mut().insert(pid)
+        {
             // Only nudge an app that is already frontmost, so focus can't move.
-            if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid).filter(|a| a.isActive()) {
+            if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+                .filter(|a| a.isActive())
+            {
                 app.activateWithOptions(NSApplicationActivationOptions::empty());
                 std::thread::sleep(RETRY_WAIT);
                 let window = self.last.borrow().app.as_ref().and_then(ax::window_of);
@@ -176,7 +216,12 @@ impl Platform for MacPlatform {
         let mut out = Vec::with_capacity(scan.actionable.len());
         for (i, f) in scan.actionable.into_iter().enumerate() {
             last.elements.push(f.element);
-            out.push(Element { id: ElementId(i as u64), role: f.role, frame: f.frame, pressable: f.pressable });
+            out.push(Element {
+                id: ElementId(i as u64),
+                role: f.role,
+                frame: f.frame,
+                pressable: f.pressable,
+            });
         }
         Ok(out)
     }
@@ -190,7 +235,14 @@ impl Platform for MacPlatform {
             let frame = ax::frame(window).ok_or(PlatformError::NoFocusedWindow)?;
             let groups = ax::page_scroll_groups(window, frame);
             let frames = uncover_sidebars(&groups.iter().map(|(_, f)| *f).collect::<Vec<_>>());
-            (groups.into_iter().zip(frames).map(|((el, _), f)| (el, f)).collect(), true)
+            (
+                groups
+                    .into_iter()
+                    .zip(frames)
+                    .map(|((el, _), f)| (el, f))
+                    .collect(),
+                true,
+            )
         } else {
             (scan.scroll_areas, false)
         };
@@ -199,19 +251,33 @@ impl Platform for MacPlatform {
         let mut out = Vec::new();
         for (i, (el, frame)) in found.into_iter().enumerate() {
             last.areas.push(el);
-            out.push(ScrollArea { id: ScrollAreaId(i as u64), frame, wheel_only });
+            out.push(ScrollArea {
+                id: ScrollAreaId(i as u64),
+                frame,
+                wheel_only,
+            });
         }
         Ok(out)
     }
 
     fn focused_scroll_area(&self, w: &WindowInfo) -> Option<ScrollAreaId> {
-        let focused = self.last.borrow().app.as_ref().and_then(|a| ax::attr(a, "AXFocusedUIElement"))?;
+        let focused = self
+            .last
+            .borrow()
+            .app
+            .as_ref()
+            .and_then(|a| ax::attr(a, "AXFocusedUIElement"))?;
         let f = ax::frame(&focused)?;
         let (cx, cy) = (f.x + f.w / 2.0, f.y + f.h / 2.0);
         let areas = self.scroll_areas(w).ok()?;
         areas
             .iter()
-            .filter(|a| cx >= a.frame.x && cx <= a.frame.x + a.frame.w && cy >= a.frame.y && cy <= a.frame.y + a.frame.h)
+            .filter(|a| {
+                cx >= a.frame.x
+                    && cx <= a.frame.x + a.frame.w
+                    && cy >= a.frame.y
+                    && cy <= a.frame.y + a.frame.h
+            })
             .min_by(|a, b| a.frame.area().total_cmp(&b.frame.area()))
             .map(|a| a.id)
     }
@@ -222,12 +288,17 @@ impl Platform for MacPlatform {
         match action {
             Action::RightClick => input::click(at, true),
             Action::Focus => {
-                if el.as_ref().is_none_or(|el| ax::set_bool(el, "AXFocused", true) != 0) {
+                if el
+                    .as_ref()
+                    .is_none_or(|el| ax::set_bool(el, "AXFocused", true) != 0)
+                {
                     input::click(at, false);
                 }
             }
             Action::Activate => {
-                let pressed = prefer == Prefer::Press && press_first(e.role) && el.as_ref().is_some_and(|el| ax::perform(el, "AXPress"));
+                let pressed = prefer == Prefer::Press
+                    && press_first(e.role)
+                    && el.as_ref().is_some_and(|el| ax::perform(el, "AXPress"));
                 if !pressed {
                     input::click(at, false);
                 }
@@ -258,7 +329,9 @@ impl Platform for MacPlatform {
         if let Some(list) = self.row_container(area) {
             let count = ax::count(&list, "AXRows");
             for i in rows::edge_candidates(count, edge, 4) {
-                let Some(row) = ax::nth(&list, "AXRows", i) else { continue };
+                let Some(row) = ax::nth(&list, "AXRows", i) else {
+                    continue;
+                };
                 // Replace the selection; if the app refuses, select the row itself.
                 if ax::set_elements(&list, "AXSelectedRows", std::slice::from_ref(&row)) != 0 {
                     ax::set_bool(&row, "AXSelected", true);
@@ -270,7 +343,11 @@ impl Platform for MacPlatform {
                 // Finder ignores AXScrollToVisible on its rows, and an arrow pressed at the
                 // edge doesn't scroll either. One step away and one back leaves the same
                 // row selected, and the app scrolls it into view.
-                let (away, back) = if edge == Edge::Top { (Arrow::Down, Arrow::Up) } else { (Arrow::Up, Arrow::Down) };
+                let (away, back) = if edge == Edge::Top {
+                    (Arrow::Down, Arrow::Up)
+                } else {
+                    (Arrow::Up, Arrow::Down)
+                };
                 input::send_arrow(away);
                 input::send_arrow(back);
                 return Ok(());
@@ -286,31 +363,50 @@ impl Platform for MacPlatform {
     }
 
     fn focus_area(&self, area: &ScrollArea) -> Result<()> {
-        let Some(el) = self.last.borrow().areas.get(area.id.0 as usize).cloned() else { return Ok(()) };
+        let Some(el) = self.last.borrow().areas.get(area.id.0 as usize).cloned() else {
+            return Ok(());
+        };
         const FOCUSABLE: [&str; 5] = ["AXOutline", "AXTable", "AXList", "AXTextArea", "AXWebArea"];
         let target = ax::children(&el)
             .into_iter()
-            .find(|c| ax::attr(c, "AXRole").and_then(|r| ax::string(&r)).is_some_and(|r| FOCUSABLE.contains(&r.as_str())))
+            .find(|c| {
+                ax::attr(c, "AXRole")
+                    .and_then(|r| ax::string(&r))
+                    .is_some_and(|r| FOCUSABLE.contains(&r.as_str()))
+            })
             .unwrap_or(el);
         ax::set_bool(&target, "AXFocused", true);
         Ok(())
     }
 
     fn search_items(&self, area: &ScrollArea) -> Result<Vec<SearchItem>> {
-        let Some(el) = self.last.borrow().areas.get(area.id.0 as usize).cloned() else { return Ok(vec![]) };
+        let Some(el) = self.last.borrow().areas.get(area.id.0 as usize).cloned() else {
+            return Ok(vec![]);
+        };
         let found = ax::search_items(&el);
         let mut last = self.last.borrow_mut();
         last.search.clear();
         let mut out = Vec::with_capacity(found.len());
         for (i, f) in found.into_iter().enumerate() {
             last.search.push(f.element);
-            out.push(SearchItem { id: i as u64, text: f.text, frame: f.frame.unwrap_or(Rect { x: 0., y: 0., w: 0., h: 0. }) });
+            out.push(SearchItem {
+                id: i as u64,
+                text: f.text,
+                frame: f.frame.unwrap_or(Rect {
+                    x: 0.,
+                    y: 0.,
+                    w: 0.,
+                    h: 0.,
+                }),
+            });
         }
         Ok(out)
     }
 
     fn reveal(&self, id: u64) -> Result<Option<Rect>> {
-        let Some(el) = self.last.borrow().search.get(id as usize).cloned() else { return Ok(None) };
+        let Some(el) = self.last.borrow().search.get(id as usize).cloned() else {
+            return Ok(None);
+        };
         ax::perform(&el, "AXScrollToVisible");
         // Give the app a moment to move the item before reading its new frame.
         std::thread::sleep(Duration::from_millis(40));
@@ -340,5 +436,9 @@ impl Platform for MacPlatform {
 /// One line per element for `vimos dump`.
 pub fn describe(e: &Element) -> String {
     let Rect { x, y, w, h } = e.frame;
-    format!("{:?} at ({x:.0},{y:.0}) {w:.0}x{h:.0}{}", e.role, if e.pressable { " press" } else { "" })
+    format!(
+        "{:?} at ({x:.0},{y:.0}) {w:.0}x{h:.0}{}",
+        e.role,
+        if e.pressable { " press" } else { "" }
+    )
 }

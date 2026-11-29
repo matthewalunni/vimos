@@ -18,7 +18,9 @@ fn main() {
         Some(cmd @ ("hint" | "scroll" | "grid" | "reload")) => match ipc::send(cmd) {
             Ok(()) => 0,
             Err(_) => {
-                eprintln!("vimos isn't answering: run `vimos doctor`, or see ~/Library/Logs/vimos.log");
+                eprintln!(
+                    "vimos isn't answering: run `vimos doctor`, or see ~/Library/Logs/vimos.log"
+                );
                 1
             }
         },
@@ -38,17 +40,32 @@ fn doctor() -> i32 {
     // This checks the terminal running `vimos doctor`; the daemon's own permission shows
     // up as "running" below (it waits, not listening, until it is granted).
     let trusted = vimos_macos::ax::is_trusted();
-    println!("accessibility permission (this terminal): {}", if trusted { "granted" } else { "missing" });
+    println!(
+        "accessibility permission (this terminal): {}",
+        if trusted { "granted" } else { "missing" }
+    );
     let sock = ipc::socket_path();
     let running = std::os::unix::net::UnixStream::connect(&sock).is_ok();
     println!(
         "daemon: {} ({})",
-        if running { "running" } else { "not running — or waiting for Accessibility permission for Vimos; see ~/Library/Logs/vimos.log" },
+        if running {
+            "running"
+        } else {
+            "not running — or waiting for Accessibility permission for Vimos; see ~/Library/Logs/vimos.log"
+        },
         sock.display()
     );
     let path = config_path();
     let (_, warnings) = Config::load(&path);
-    println!("config: {}{}", path.display(), if path.exists() { "" } else { " (not created, using defaults)" });
+    println!(
+        "config: {}{}",
+        path.display(),
+        if path.exists() {
+            ""
+        } else {
+            " (not created, using defaults)"
+        }
+    );
     for w in &warnings {
         println!("  warning: {w}");
     }
@@ -66,7 +83,9 @@ fn dump(args: &[String]) -> i32 {
         }
         _ => None,
     };
-    let Some(mtm) = objc2::MainThreadMarker::new() else { return 1 };
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return 1;
+    };
     let platform = match vimos_macos::platform::MacPlatform::new(mtm, 13.0) {
         Ok(p) => p,
         Err(e) => {
@@ -85,7 +104,12 @@ fn dump(args: &[String]) -> i32 {
         for a in &areas {
             let t = Instant::now();
             let items = platform.search_items(a).unwrap_or_default();
-            println!("area {:?}: {} search items in {} ms", a.frame, items.len(), t.elapsed().as_millis());
+            println!(
+                "area {:?}: {} search items in {} ms",
+                a.frame,
+                items.len(),
+                t.elapsed().as_millis()
+            );
         }
         return 0;
     }
@@ -106,7 +130,14 @@ fn dump(args: &[String]) -> i32 {
     });
     match result {
         Ok((w, els, areas)) => {
-            println!("{} window {:?}: {} actionable, {} scroll areas, {} ms", w.app_id, w.frame, els.len(), areas.len(), start.elapsed().as_millis());
+            println!(
+                "{} window {:?}: {} actionable, {} scroll areas, {} ms",
+                w.app_id,
+                w.frame,
+                els.len(),
+                areas.len(),
+                start.elapsed().as_millis()
+            );
             for e in els.iter().take(60) {
                 println!("  {}", vimos_macos::platform::describe(e));
             }

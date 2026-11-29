@@ -12,7 +12,11 @@ pub struct SearchItem {
 #[derive(Debug, PartialEq)]
 pub enum SearchOutcome {
     /// Still typing: outline `matches`, `current` most strongly.
-    Prompt { query: String, matches: Vec<u64>, current: Option<u64> },
+    Prompt {
+        query: String,
+        matches: Vec<u64>,
+        current: Option<u64>,
+    },
     /// Scroll `id` into view and select it; it is match `index` of `total`.
     Jump { id: u64, index: usize, total: usize },
     /// The search is gone; go back to plain scroll mode.
@@ -40,7 +44,13 @@ pub struct Search {
 
 impl Search {
     pub fn new(items: Vec<SearchItem>) -> (Search, SearchOutcome) {
-        let search = Search { items, query: String::new(), matches: Vec::new(), current: 0, confirmed: false };
+        let search = Search {
+            items,
+            query: String::new(),
+            matches: Vec::new(),
+            current: 0,
+            confirmed: false,
+        };
         let outcome = search.prompt();
         (search, outcome)
     }
@@ -104,12 +114,22 @@ impl Search {
     }
 
     fn refresh(&mut self) {
-        self.matches = self.items.iter().enumerate().filter(|(_, i)| smartcase_match(&i.text, &self.query)).map(|(n, _)| n).collect();
+        self.matches = self
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, i)| smartcase_match(&i.text, &self.query))
+            .map(|(n, _)| n)
+            .collect();
         self.current = 0;
     }
 
     fn jump(&self) -> SearchOutcome {
-        SearchOutcome::Jump { id: self.items[self.matches[self.current]].id, index: self.current, total: self.matches.len() }
+        SearchOutcome::Jump {
+            id: self.items[self.matches[self.current]].id,
+            index: self.current,
+            total: self.matches.len(),
+        }
     }
 
     fn prompt(&self) -> SearchOutcome {
@@ -130,12 +150,24 @@ mod tests {
         texts
             .iter()
             .enumerate()
-            .map(|(i, t)| SearchItem { id: i as u64, text: t.to_string(), frame: Rect { x: 0., y: i as f64 * 20., w: 100., h: 20. } })
+            .map(|(i, t)| SearchItem {
+                id: i as u64,
+                text: t.to_string(),
+                frame: Rect {
+                    x: 0.,
+                    y: i as f64 * 20.,
+                    w: 100.,
+                    h: 20.,
+                },
+            })
             .collect()
     }
     /// What a real keyboard sends: the base key plus a Shift flag.
     fn ch(c: char) -> Key {
-        Key::Char { c: c.to_ascii_lowercase(), shift: c.is_ascii_uppercase() }
+        Key::Char {
+            c: c.to_ascii_lowercase(),
+            shift: c.is_ascii_uppercase(),
+        }
     }
     fn typed(s: &mut Search, text: &str) -> SearchOutcome {
         let mut last = SearchOutcome::Cleared;
@@ -148,14 +180,35 @@ mod tests {
     #[test]
     fn starts_with_empty_prompt() {
         let (_, o) = Search::new(items(&["a"]));
-        assert_eq!(o, SearchOutcome::Prompt { query: String::new(), matches: vec![], current: None });
+        assert_eq!(
+            o,
+            SearchOutcome::Prompt {
+                query: String::new(),
+                matches: vec![],
+                current: None
+            }
+        );
     }
 
     #[test]
     fn typing_narrows_matches_in_order() {
         let (mut s, _) = Search::new(items(&["Downloads", "Desktop", "Documents", "down.txt"]));
-        assert_eq!(typed(&mut s, "do"), SearchOutcome::Prompt { query: "do".into(), matches: vec![0, 2, 3], current: Some(0) });
-        assert_eq!(typed(&mut s, "w"), SearchOutcome::Prompt { query: "dow".into(), matches: vec![0, 3], current: Some(0) });
+        assert_eq!(
+            typed(&mut s, "do"),
+            SearchOutcome::Prompt {
+                query: "do".into(),
+                matches: vec![0, 2, 3],
+                current: Some(0)
+            }
+        );
+        assert_eq!(
+            typed(&mut s, "w"),
+            SearchOutcome::Prompt {
+                query: "dow".into(),
+                matches: vec![0, 3],
+                current: Some(0)
+            }
+        );
     }
 
     #[test]
@@ -169,10 +222,23 @@ mod tests {
     #[test]
     fn shift_types_capitals_and_symbols() {
         let (mut s, _) = Search::new(items(&["Kettle", "kettle", "my_file (2)"]));
-        assert_eq!(typed(&mut s, "Ke"), SearchOutcome::Prompt { query: "Ke".into(), matches: vec![0], current: Some(0) });
+        assert_eq!(
+            typed(&mut s, "Ke"),
+            SearchOutcome::Prompt {
+                query: "Ke".into(),
+                matches: vec![0],
+                current: Some(0)
+            }
+        );
         let (mut s, _) = Search::new(items(&["my_file (2)"]));
-        s.on_key(Key::Char { c: '-', shift: true });
-        s.on_key(Key::Char { c: '9', shift: true });
+        s.on_key(Key::Char {
+            c: '-',
+            shift: true,
+        });
+        s.on_key(Key::Char {
+            c: '9',
+            shift: true,
+        });
         assert_eq!(s.query(), "_(");
     }
 
@@ -180,7 +246,14 @@ mod tests {
     fn enter_jumps_to_first_match_and_confirms() {
         let (mut s, _) = Search::new(items(&["x", "photo", "photos"]));
         typed(&mut s, "pho");
-        assert_eq!(s.on_key(Key::Enter), SearchOutcome::Jump { id: 1, index: 0, total: 2 });
+        assert_eq!(
+            s.on_key(Key::Enter),
+            SearchOutcome::Jump {
+                id: 1,
+                index: 0,
+                total: 2
+            }
+        );
         assert!(s.confirmed());
         assert_eq!(s.query(), "pho");
     }
@@ -196,7 +269,10 @@ mod tests {
     fn backspace_on_empty_prompt_clears() {
         let (mut s, _) = Search::new(items(&["abc"]));
         typed(&mut s, "a");
-        assert!(matches!(s.on_key(Key::Backspace), SearchOutcome::Prompt { .. }));
+        assert!(matches!(
+            s.on_key(Key::Backspace),
+            SearchOutcome::Prompt { .. }
+        ));
         assert_eq!(s.on_key(Key::Backspace), SearchOutcome::Cleared);
     }
 
@@ -205,10 +281,38 @@ mod tests {
         let (mut s, _) = Search::new(items(&["ab", "x", "ab", "ab"]));
         typed(&mut s, "ab");
         s.on_key(Key::Enter);
-        assert_eq!(s.next_match(), Some(SearchOutcome::Jump { id: 2, index: 1, total: 3 }));
-        assert_eq!(s.next_match(), Some(SearchOutcome::Jump { id: 3, index: 2, total: 3 }));
-        assert_eq!(s.next_match(), Some(SearchOutcome::Jump { id: 0, index: 0, total: 3 }));
-        assert_eq!(s.prev_match(), Some(SearchOutcome::Jump { id: 3, index: 2, total: 3 }));
+        assert_eq!(
+            s.next_match(),
+            Some(SearchOutcome::Jump {
+                id: 2,
+                index: 1,
+                total: 3
+            })
+        );
+        assert_eq!(
+            s.next_match(),
+            Some(SearchOutcome::Jump {
+                id: 3,
+                index: 2,
+                total: 3
+            })
+        );
+        assert_eq!(
+            s.next_match(),
+            Some(SearchOutcome::Jump {
+                id: 0,
+                index: 0,
+                total: 3
+            })
+        );
+        assert_eq!(
+            s.prev_match(),
+            Some(SearchOutcome::Jump {
+                id: 3,
+                index: 2,
+                total: 3
+            })
+        );
     }
 
     #[test]

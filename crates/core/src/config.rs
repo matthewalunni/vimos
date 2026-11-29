@@ -33,7 +33,10 @@ pub struct HintConfig {
 
 impl Default for HintConfig {
     fn default() -> Self {
-        HintConfig { alphabet: DEFAULT_ALPHABET.into(), font_size: DEFAULT_FONT_SIZE }
+        HintConfig {
+            alphabet: DEFAULT_ALPHABET.into(),
+            font_size: DEFAULT_FONT_SIZE,
+        }
     }
 }
 
@@ -72,17 +75,24 @@ impl Config {
         };
         let alphabet = normalize_alphabet(&config.hint.alphabet);
         if alphabet.chars().count() < 2 {
-            warnings.push(format!("hint.alphabet {:?} needs at least 2 different letters, using {DEFAULT_ALPHABET:?}", config.hint.alphabet));
+            warnings.push(format!(
+                "hint.alphabet {:?} needs at least 2 different letters, using {DEFAULT_ALPHABET:?}",
+                config.hint.alphabet
+            ));
             config.hint.alphabet = DEFAULT_ALPHABET.into();
         } else {
             config.hint.alphabet = alphabet;
         }
         if !positive(config.hint.font_size) {
-            warnings.push(format!("hint.font_size must be positive, using {DEFAULT_FONT_SIZE}"));
+            warnings.push(format!(
+                "hint.font_size must be positive, using {DEFAULT_FONT_SIZE}"
+            ));
             config.hint.font_size = DEFAULT_FONT_SIZE;
         }
         if !positive(config.scroll.line) {
-            warnings.push(format!("scroll.line must be positive, using {DEFAULT_LINE}"));
+            warnings.push(format!(
+                "scroll.line must be positive, using {DEFAULT_LINE}"
+            ));
             config.scroll.line = DEFAULT_LINE;
         }
         (config, warnings)
@@ -93,7 +103,13 @@ impl Config {
         match std::fs::read_to_string(path) {
             Ok(text) => Config::parse(&text),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::default(), Vec::new()),
-            Err(e) => (Config::default(), vec![format!("can't read {}: {e}, using defaults", path.display())]),
+            Err(e) => (
+                Config::default(),
+                vec![format!(
+                    "can't read {}: {e}, using defaults",
+                    path.display()
+                )],
+            ),
         }
     }
 
