@@ -6,6 +6,7 @@ mod hint;
 mod key;
 mod labels;
 mod scroll;
+mod search;
 
 pub use config::*;
 pub use element::*;
@@ -14,3 +15,4 @@ pub use hint::*;
 pub use key::*;
 pub use labels::*;
 pub use scroll::*;
+pub use search::*;
