@@ -9,6 +9,10 @@ It works the way Vimium works in a browser, but for Finder, Messages, Slack, Dis
 System Settings and most other apps. It reads the macOS Accessibility tree and draws
 labels over the window; nothing is injected into the apps.
 
+<img src="docs/images/hint-calculator.png" alt="Calculator with a yellow label on every button: F, G, H, J on the top row, then K, L, AA, AS and so on" width="230">
+
+*Hint mode in Calculator. Type `ad` to press 4, `sg` to press =.*
+
 Part of [vim-everywhere](https://github.com/matthewalunni/vim-everywhere).
 
 > Status: personal project, used daily. Tested on macOS 26 on Apple Silicon. Linux
@@ -32,23 +36,53 @@ you already use (see [Hotkeys](#hotkeys)).
 
 ### The grid, step by step
 
-For places with nothing to label, like a canvas, a game or the iOS Simulator:
+Use the grid where hint mode finds nothing to label: canvases, games, the iOS Simulator,
+or any spot that isn't a button. It narrows down to a point in a few keys, then clicks
+there.
 
-1. Press your grid key (`Option-/` in the examples). The window splits into 9 cells,
-   lettered like the left side of the keyboard:
+The nine letters match the left side of your keyboard, so each key sits where its cell
+is:
 
-   ```
-   q w e
-   a s d
-   z x c
-   ```
+```
+q w e        top-left     top      top-right
+a s d   →    left        middle    right
+z x c        bottom-left  bottom   bottom-right
+```
 
-2. Press the letter of the cell that holds your target. That cell splits into 9 smaller
-   cells. Repeat until a cell sits on the target (usually 1 or 2 letters).
-3. Press `Space` to click the centre of the current area. `Shift+Space` right-clicks.
+**1. Open the grid.** Press your grid key (`Option-/` in the examples here, or run
+`vimos grid`). The focused window splits into 9 cells.
 
-`Backspace` zooms back out one level, and `Esc` cancels. For example, `Option-/` then
-`s` then `Space` clicks the middle of the window.
+<img src="docs/images/grid-1.png" alt="A TextEdit window split into a 3 by 3 grid with yellow lines, each cell labelled Q W E, A S D, Z X C" width="600">
+
+**2. Press the letter of the cell your target is in.** The grid shrinks into that cell
+and splits it into 9 again. Here `q` zoomed into the top-left cell:
+
+<img src="docs/images/grid-2.png" alt="The same window after pressing q: a smaller 3 by 3 grid covers only the top-left ninth of the window" width="600">
+
+**3. Keep going until a cell sits on your target.** Each letter makes the cells 3 times
+smaller. One or two letters is usually enough, three for something tiny. Here `q` then
+`a`:
+
+<img src="docs/images/grid-3.png" alt="After pressing q then a: a very small 3 by 3 grid over a few lines of text" width="600">
+
+**4. Press `Space` to click the centre of the current area.** The grid closes and the
+click lands there. `Shift+Space` right-clicks instead.
+
+While the grid is open:
+
+| Key | Does |
+|---|---|
+| `q w e a s d z x c` | Zoom into that cell |
+| `Space` | Click the centre of the current area |
+| `Shift+Space` | Right-click it |
+| `Backspace` | Zoom back out one level |
+| `Esc` | Close the grid without clicking |
+
+The cell labels are drawn as capitals, but you type them lowercase. When cells get too
+small to split (under 6 points), more letters are ignored; press `Space`. The grid also
+closes by itself after 10 seconds without a key.
+
+Example: `Option-/`, `s`, `Space` clicks the middle of the window.
 
 ## Requirements
 
