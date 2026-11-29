@@ -26,9 +26,8 @@ pub fn role_from_ax(role: &str, pressable: bool) -> Option<Role> {
 /// rows are pressable `AXStaticText`.
 pub fn needs_press_lookup(ax_role: &str, in_row: bool) -> bool {
     const NEVER: &[&str] = &[
-        "AXImage", "AXWindow", "AXToolbar", "AXScrollBar", "AXValueIndicator", "AXSplitter", "AXSplitGroup",
+        "AXWindow", "AXToolbar", "AXScrollBar", "AXValueIndicator", "AXSplitter", "AXSplitGroup",
         "AXColumn", "AXList", "AXOutline", "AXTable", "AXScrollArea", "AXRadioGroup", "AXUnknown", "AXLayoutArea",
-        "AXHeading",
     ];
     !in_row && role_from_ax(ax_role, false).is_none() && !NEVER.contains(&ax_role)
 }
@@ -37,8 +36,8 @@ pub fn needs_press_lookup(ax_role: &str, in_row: bool) -> bool {
 /// labels and icons, never separate targets.
 pub fn walk_children(ax_role: &str) -> bool {
     const LEAVES: &[&str] = &[
-        "AXButton", "AXPopUpButton", "AXMenuButton", "AXDisclosureTriangle", "AXCheckBox", "AXRadioButton",
-        "AXTextField", "AXSearchField", "AXTextArea", "AXComboBox", "AXStaticText", "AXImage", "AXScrollBar",
+        "AXButton", "AXPopUpButton", "AXMenuButton", "AXDisclosureTriangle", "AXCheckBox", "AXTextField",
+        "AXSearchField", "AXComboBox", "AXStaticText", "AXImage", "AXScrollBar",
         "AXLink", "AXMenuItem",
     ];
     !LEAVES.contains(&ax_role)
@@ -78,8 +77,21 @@ mod tests {
     }
 
     #[test]
+    fn clickable_images_and_headings_are_asked() {
+        // Finder icon view items and web <img onclick> / accordion headings.
+        assert!(needs_press_lookup("AXImage", false));
+        assert!(needs_press_lookup("AXHeading", false));
+    }
+
+    #[test]
+    fn tabs_and_editors_are_walked() {
+        // Browser tabs hold a close button; rich editors (Notion, Obsidian, Gmail) hold links.
+        assert!(walk_children("AXRadioButton"));
+        assert!(walk_children("AXTextArea"));
+    }
+
+    #[test]
     fn images_and_containers_skip_press_lookup() {
-        assert!(!needs_press_lookup("AXImage", false));
         assert!(!needs_press_lookup("AXOutline", false));
         assert!(!needs_press_lookup("AXButton", false), "known roles never need a lookup");
     }
@@ -103,7 +115,6 @@ mod tests {
     fn links_are_leaves() {
         assert!(!walk_children("AXLink"));
         assert!(!walk_children("AXButton"));
-        assert!(!walk_children("AXTextArea"));
     }
 
     #[test]

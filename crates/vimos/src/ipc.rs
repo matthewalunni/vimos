@@ -36,6 +36,9 @@ pub fn listen_at(path: &Path, on_command: impl Fn(Command) + Send + 'static) -> 
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    if UnixStream::connect(path).is_ok() {
+        return Err(io::Error::new(io::ErrorKind::AddrInUse, "another vimos daemon is already running"));
+    }
     let _ = std::fs::remove_file(path);
     let listener = UnixListener::bind(path)?;
     std::thread::spawn(move || {
@@ -80,6 +83,15 @@ mod tests {
         listen_at(&path, move |c| tx.send(c).unwrap()).unwrap();
         send_to(&path, "scroll").unwrap();
         assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), Command::Scroll);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn second_listener_refuses_while_first_is_alive() {
+        let path = std::env::temp_dir().join(format!("vimos-test-dup-{}.sock", std::process::id()));
+        listen_at(&path, |_| {}).unwrap();
+        let err = listen_at(&path, |_| {}).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse);
         let _ = std::fs::remove_file(&path);
     }
 

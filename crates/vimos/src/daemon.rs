@@ -79,18 +79,26 @@ fn pid_of(n: &NSNotification) -> Option<i32> {
 /// never seen here. Instead a fresh `vimos trusted` child is asked every 2 s; once it says
 /// yes, this process replaces itself with a fresh copy of the daemon.
 fn wait_for_accessibility() {
+    const REEXECED: &str = "VIMOS_REEXECED";
+    if std::env::var_os(REEXECED).is_some() {
+        // Already restarted once for a grant. If the fresh process still disagrees, don't
+        // loop: carry on and let startup fail (launchd throttles the retry).
+        return;
+    }
     if vimos_macos::ax::prompt_for_trust() {
         return;
     }
     eprintln!("vimos: waiting for Accessibility permission (System Settings → Privacy & Security → Accessibility → Vimos)");
     let Ok(exe) = std::env::current_exe() else { return };
+    let mut waited = 0u32;
     loop {
-        std::thread::sleep(Duration::from_secs(2));
+        std::thread::sleep(Duration::from_secs(if waited < 30 { 2 } else { 15 }));
+        waited += 1;
         let granted = std::process::Command::new(&exe).arg("trusted").status().is_ok_and(|s| s.success());
         if granted {
             eprintln!("vimos: Accessibility permission granted, restarting");
             use std::os::unix::process::CommandExt;
-            let err = std::process::Command::new(&exe).arg("daemon").exec();
+            let err = std::process::Command::new(&exe).arg("daemon").env(REEXECED, "1").exec();
             eprintln!("vimos: restart failed: {err}");
             std::process::exit(1);
         }
@@ -112,8 +120,15 @@ pub fn run() -> Result<(), String> {
     let sink = Arc::new(|e: CaptureEvent| DispatchQueue::main().exec_async(move || with_controller(move |c| c.on_event(e))));
     CONTROLLER.with(|cell| *cell.borrow_mut() = Some(Controller::new(platform, config, sink)));
 
-    ipc::listen(|command| DispatchQueue::main().exec_async(move || with_controller(move |c| handle(c, command))))
-        .map_err(|e| format!("can't listen on {}: {e}", ipc::socket_path().display()))?;
+    match ipc::listen(|command| DispatchQueue::main().exec_async(move || with_controller(move |c| handle(c, command)))) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            // Exit cleanly so launchd (KeepAlive on failure only) doesn't keep retrying.
+            eprintln!("vimos: another daemon is already running; exiting");
+            std::process::exit(0);
+        }
+        Err(e) => return Err(format!("can't listen on {}: {e}", ipc::socket_path().display())),
+    }
 
     let center = NSWorkspace::sharedWorkspace().notificationCenter();
     let main_queue = NSOperationQueue::mainQueue();

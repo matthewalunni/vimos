@@ -13,6 +13,26 @@ pub const PRIME_TIMEOUT: f32 = 1.0;
 const MAX_NODES: usize = 5_000;
 const MAX_DEPTH: usize = 60;
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_arrays_are_not_arrays() {
+        assert!(as_array(&CFString::new("not an array").as_CFType()).is_none());
+        let arr = CFArray::from_CFTypes(&[CFString::new("a").as_CFType()]);
+        assert_eq!(as_array(&arr.as_CFType()).map(|a| a.len()), Some(1));
+    }
+
+    #[test]
+    fn empty_visible_rows_fall_back_to_all_children() {
+        assert_eq!(pick_children(Some(vec![]), Some(9), vec![1, 2]), vec![1, 2]);
+        assert_eq!(pick_children(None, Some(9), vec![1, 2]), vec![1, 2]);
+        assert_eq!(pick_children(Some(vec![5]), Some(9), vec![1, 2]), vec![5, 9]);
+        assert_eq!(pick_children(Some(vec![5]), None, vec![1, 2]), vec![5]);
+    }
+}
+
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
 struct Pt {
@@ -110,8 +130,22 @@ pub fn string(v: &CFType) -> Option<String> {
     v.downcast::<CFString>().map(|s| s.to_string())
 }
 
-fn array(v: &CFType) -> CFArray<CFType> {
-    unsafe { CFArray::wrap_under_get_rule(v.as_CFTypeRef() as CFArrayRef) }
+/// `v` as an array, or `None` when an app hands back something else for an array attribute.
+fn as_array(v: &CFType) -> Option<CFArray<CFType>> {
+    (v.type_of() == CFArray::<CFType>::type_id())
+        .then(|| unsafe { CFArray::wrap_under_get_rule(v.as_CFTypeRef() as CFArrayRef) })
+}
+
+fn items(v: &CFType) -> Vec<CFType> {
+    as_array(v).map(|a| a.iter().map(|x| x.clone()).collect()).unwrap_or_default()
+}
+
+/// A table's children: its visible rows plus header when it reports any, else everything.
+fn pick_children<T>(visible: Option<Vec<T>>, header: Option<T>, all: Vec<T>) -> Vec<T> {
+    match visible {
+        Some(rows) if !rows.is_empty() => rows.into_iter().chain(header).collect(),
+        _ => all,
+    }
 }
 
 fn has_press(e: &CFType) -> bool {
@@ -127,7 +161,7 @@ fn has_press(e: &CFType) -> bool {
 pub fn window_of(app: &CFType) -> Option<CFType> {
     attr(app, "AXFocusedWindow")
         .or_else(|| attr(app, "AXMainWindow"))
-        .or_else(|| attr(app, "AXWindows").and_then(|w| array(&w).iter().next().map(|x| x.clone())))
+        .or_else(|| attr(app, "AXWindows").and_then(|w| items(&w).into_iter().next()))
 }
 
 pub struct Found {
@@ -153,9 +187,9 @@ pub struct Scan {
 pub fn scan(window: &CFType, window_frame: Rect) -> Scan {
     let names = CFArray::from_CFTypes(&["AXRole", "AXPosition", "AXSize", "AXChildren", "AXEnabled"].map(CFString::new));
     let mut out = Scan::default();
-    let mut stack = vec![(window.clone(), 0usize, window_frame, false)];
+    let mut stack = vec![(window.clone(), 0usize, window_frame, false, false)];
     let mut nodes = 0;
-    while let Some((node, depth, clip, in_row)) = stack.pop() {
+    while let Some((node, depth, clip, in_row, in_web)) = stack.pop() {
         if nodes >= MAX_NODES || depth > MAX_DEPTH {
             continue;
         }
@@ -197,14 +231,18 @@ pub fn scan(window: &CFType, window_frame: Rect) -> Scan {
         }
         // Tables and outlines can hold thousands of rows; only the visible ones (and the
         // column header) can be targets, and asking each row for its frame is the slow part.
-        let visible_rows = matches!(role.as_str(), "AXOutline" | "AXTable").then(|| attr(&node, "AXVisibleRows")).flatten();
-        let children: Vec<CFType> = match visible_rows {
-            Some(rows) => array(&rows).iter().map(|r| r.clone()).chain(attr(&node, "AXHeader")).collect(),
-            None => v[3].as_ref().map(|kids| array(kids).iter().map(|k| k.clone()).collect()).unwrap_or_default(),
+        let all = v[3].as_ref().map(items).unwrap_or_default();
+        let children = if matches!(role.as_str(), "AXOutline" | "AXTable") {
+            pick_children(attr(&node, "AXVisibleRows").map(|r| items(&r)), attr(&node, "AXHeader"), all)
+        } else {
+            all
         };
-        let child_in_row = in_row || role == "AXRow";
+        // The in-row shortcut is for native tables (Finder); web grids keep clickable
+        // things inside rows, so it never applies under a web area.
+        let child_in_web = in_web || role == "AXWebArea";
+        let child_in_row = !child_in_web && (in_row || role == "AXRow");
         for k in children {
-            stack.push((k, depth + 1, child_clip, child_in_row));
+            stack.push((k, depth + 1, child_clip, child_in_row, child_in_web));
         }
     }
     out
@@ -231,7 +269,7 @@ pub fn debug_tree(window: &CFType, max_nodes: usize) -> Vec<String> {
         };
         out.push(format!("{}{role} {sub} {f} [{actions}]", "  ".repeat(depth)));
         if let Some(kids) = attr(&node, "AXChildren") {
-            let kids: Vec<CFType> = array(&kids).iter().map(|k| k.clone()).collect();
+            let kids = items(&kids);
             for k in kids.into_iter().rev() {
                 stack.push((k, depth + 1));
             }

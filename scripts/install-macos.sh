@@ -23,7 +23,12 @@ codesign --force --options runtime --sign "$IDENTITY" "$STAGE"
 
 # Stop the old daemon (agent or a manual one) before replacing it.
 launchctl bootout "$DOMAIN/local.vimos" 2>/dev/null || true
-pkill -f "vimos daemon" 2>/dev/null || true
+# Only real daemons: argv is exactly "<path>/vimos daemon".
+pkill -f '^[^ ]*/vimos daemon$' 2>/dev/null || true
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    launchctl print "$DOMAIN/local.vimos" >/dev/null 2>&1 || break
+    sleep 0.5
+done
 
 mkdir -p "$HOME/Applications" "$(dirname "$BIN")" "$(dirname "$AGENT")" "$(dirname "$LOG")"
 rm -rf "$APP"
@@ -32,7 +37,12 @@ ln -sf "$APP/Contents/MacOS/vimos" "$BIN"
 
 sed -e "s|@APP@|$APP|g" -e "s|@LOG@|$LOG|g" packaging/local.vimos.plist.in > "$AGENT"
 plutil -lint "$AGENT" >/dev/null
-launchctl bootstrap "$DOMAIN" "$AGENT"
+# bootstrap can briefly fail with an I/O error while the old job is torn down.
+for attempt in 1 2 3 4 5; do
+    launchctl bootstrap "$DOMAIN" "$AGENT" 2>/dev/null && break
+    [ "$attempt" = 5 ] && { echo "launchctl bootstrap failed; run: launchctl bootstrap $DOMAIN $AGENT" >&2; exit 1; }
+    sleep 1
+done
 
 echo "Installed $APP (signed: $IDENTITY) and started it at login."
 echo "CLI: $BIN → $APP/Contents/MacOS/vimos"

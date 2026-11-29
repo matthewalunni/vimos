@@ -18,7 +18,7 @@ fn main() {
         Some(cmd @ ("hint" | "scroll" | "reload")) => match ipc::send(cmd) {
             Ok(()) => 0,
             Err(_) => {
-                eprintln!("vimos daemon isn't running (start it with `vimos daemon`)");
+                eprintln!("vimos isn't answering: run `vimos doctor`, or see ~/Library/Logs/vimos.log");
                 1
             }
         },
