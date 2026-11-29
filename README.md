@@ -1,3 +1,5 @@
+<img src="docs/images/icon.png" alt="vimos icon: a goldenrod V over an olive diamond" width="128">
+
 # vimos
 
 Keyboard hints for every macOS app. Press a key and every clickable thing in the focused
