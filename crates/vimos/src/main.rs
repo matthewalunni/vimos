@@ -23,6 +23,8 @@ fn main() {
             }
         },
         Some("doctor") => doctor(),
+        // Internal: exit 0 when this process has Accessibility permission (used by the daemon).
+        Some("trusted") => i32::from(!vimos_macos::ax::is_trusted()),
         Some("dump") => dump(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
@@ -33,18 +35,24 @@ fn main() {
 }
 
 fn doctor() -> i32 {
+    // This checks the terminal running `vimos doctor`; the daemon's own permission shows
+    // up as "running" below (it waits, not listening, until it is granted).
     let trusted = vimos_macos::ax::is_trusted();
-    println!("accessibility permission: {}", if trusted { "granted" } else { "MISSING (System Settings → Privacy & Security → Accessibility)" });
+    println!("accessibility permission (this terminal): {}", if trusted { "granted" } else { "missing" });
     let sock = ipc::socket_path();
     let running = std::os::unix::net::UnixStream::connect(&sock).is_ok();
-    println!("daemon: {} ({})", if running { "running" } else { "not running" }, sock.display());
+    println!(
+        "daemon: {} ({})",
+        if running { "running" } else { "not running — or waiting for Accessibility permission for Vimos; see ~/Library/Logs/vimos.log" },
+        sock.display()
+    );
     let path = config_path();
     let (_, warnings) = Config::load(&path);
     println!("config: {}{}", path.display(), if path.exists() { "" } else { " (not created, using defaults)" });
     for w in &warnings {
         println!("  warning: {w}");
     }
-    i32::from(!(trusted && running && warnings.is_empty()))
+    i32::from(!(running && warnings.is_empty()))
 }
 
 /// Debug: scan the frontmost app's window after a delay (or a given pid's window) and

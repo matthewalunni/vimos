@@ -35,6 +35,14 @@ pub fn set_global_timeout(seconds: f32) {
     drop(unsafe { CFType::wrap_under_create_rule(system as CFTypeRef) });
 }
 
+/// Shows macOS's "allow Accessibility" prompt for this app (once per launch at most).
+pub fn prompt_for_trust() -> bool {
+    use core_foundation::dictionary::CFDictionary;
+    let key = unsafe { CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt) };
+    let options = CFDictionary::from_CFType_pairs(&[(key.as_CFType(), CFBoolean::true_value().as_CFType())]);
+    unsafe { AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef()) }
+}
+
 pub fn is_trusted() -> bool {
     unsafe { AXIsProcessTrusted() }
 }

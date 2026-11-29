@@ -72,11 +72,37 @@ fn pid_of(n: &NSNotification) -> Option<i32> {
         .map(|app| app.processIdentifier())
 }
 
+/// Without Accessibility permission nothing works. Ask once, then wait for it instead of
+/// exiting, so launchd's KeepAlive doesn't restart the daemon in a loop.
+///
+/// macOS caches the answer inside a running process, so a grant made while we wait is
+/// never seen here. Instead a fresh `vimos trusted` child is asked every 2 s; once it says
+/// yes, this process replaces itself with a fresh copy of the daemon.
+fn wait_for_accessibility() {
+    if vimos_macos::ax::prompt_for_trust() {
+        return;
+    }
+    eprintln!("vimos: waiting for Accessibility permission (System Settings → Privacy & Security → Accessibility → Vimos)");
+    let Ok(exe) = std::env::current_exe() else { return };
+    loop {
+        std::thread::sleep(Duration::from_secs(2));
+        let granted = std::process::Command::new(&exe).arg("trusted").status().is_ok_and(|s| s.success());
+        if granted {
+            eprintln!("vimos: Accessibility permission granted, restarting");
+            use std::os::unix::process::CommandExt;
+            let err = std::process::Command::new(&exe).arg("daemon").exec();
+            eprintln!("vimos: restart failed: {err}");
+            std::process::exit(1);
+        }
+    }
+}
+
 pub fn run() -> Result<(), String> {
     let mtm = MainThreadMarker::new().ok_or("vimos daemon must run on the main thread")?;
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 
+    wait_for_accessibility();
     let config = load_config();
     let platform = MacPlatform::new(mtm, config.hint.font_size).map_err(|e| {
         format!("{e}. Grant Accessibility to the app running vimos (System Settings → Privacy & Security → Accessibility).")
