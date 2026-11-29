@@ -1,7 +1,7 @@
 //! The interface each OS backend (macOS now; Hyprland and Windows later) implements.
 //! The core never sees platform handles: elements and scroll areas carry opaque ids
 //! that the backend resolves.
-use vimos_core::{Action, Edge, Element, Key, Prefer, Rect, ScrollArea, ScrollAreaId};
+use vimos_core::{Action, Arrow, Edge, Element, Key, Prefer, Rect, ScrollArea, ScrollAreaId, SearchItem};
 
 pub type Result<T> = std::result::Result<T, PlatformError>;
 
@@ -38,6 +38,11 @@ pub trait Overlay {
     /// Draws `labels` at their frames, highlighting the `typed` prefix.
     fn show_labels(&self, labels: &[(Rect, String)], typed: &str);
     fn show_outline(&self, frame: Rect);
+    /// Search UI: a `prompt` line at the bottom of `area`, a thin outline on each match
+    /// and a strong one on `current`.
+    fn show_search(&self, area: Rect, prompt: &str, matches: &[Rect], current: Option<Rect>);
+    /// Grid mode: each cell outlined with its letter.
+    fn show_grid(&self, area: Rect, cells: &[(Rect, char)]);
     fn hide(&self);
 }
 
@@ -77,6 +82,15 @@ pub trait Platform {
     fn perform(&self, w: &WindowInfo, e: &Element, action: Action, prefer: Prefer) -> Result<()>;
     fn scroll(&self, area: &ScrollArea, dx: f64, dy: f64) -> Result<()>;
     fn scroll_to(&self, area: &ScrollArea, edge: Edge) -> Result<()>;
+    /// Sends an arrow key to the frontmost app (moves a list selection one row).
+    fn send_arrow(&self, arrow: Arrow) -> Result<()>;
+    /// Gives `area` keyboard focus so arrow keys reach it.
+    fn focus_area(&self, area: &ScrollArea) -> Result<()>;
+    /// Everything searchable in `area`, in document order, including rows out of view.
+    fn search_items(&self, area: &ScrollArea) -> Result<Vec<SearchItem>>;
+    /// Scrolls search item `id` into view and selects it; returns its new frame.
+    fn reveal(&self, id: u64) -> Result<Option<Rect>>;
+    fn click_at(&self, x: f64, y: f64, right: bool) -> Result<()>;
     fn overlay(&self) -> &dyn Overlay;
     fn key_capture(&self) -> &dyn KeyCapture;
 }

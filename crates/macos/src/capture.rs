@@ -35,6 +35,12 @@ impl Capture {
             CGEventTapOptions::Default,
             vec![CGEventType::KeyDown, CGEventType::KeyUp, CGEventType::LeftMouseDown, CGEventType::RightMouseDown, CGEventType::OtherMouseDown],
             move |_proxy, kind, event| {
+                if matches!(kind, CGEventType::KeyDown | CGEventType::KeyUp)
+                    && event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA) == crate::input::MARKER
+                {
+                    // Our own arrow keys (scroll mode's j/k) go to the app.
+                    return CallbackResult::Keep;
+                }
                 if !a.load(Ordering::SeqCst) {
                     return CallbackResult::Keep;
                 }

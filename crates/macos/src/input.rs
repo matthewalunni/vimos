@@ -1,9 +1,9 @@
 //! Synthesized mouse clicks and scrolls, posted at the HID level like real input.
 use crate::coords::wheel_delta;
-use core_graphics::event::{CGEvent, CGEventTapLocation, CGEventType, CGMouseButton, ScrollEventUnit};
+use core_graphics::event::{CGEvent, CGEventTapLocation, CGEventType, CGMouseButton, EventField, ScrollEventUnit};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint;
-use vimos_core::{Edge, Rect};
+use vimos_core::{Arrow, Edge, Rect};
 
 fn source() -> Option<CGEventSource> {
     CGEventSource::new(CGEventSourceStateID::HIDSystemState).ok()
@@ -50,4 +50,23 @@ pub fn scroll_to(at: CGPoint, edge: Edge) {
         Edge::Bottom => 100_000.0,
     };
     scroll_at(at, 0.0, dy);
+}
+
+/// Marks key events vimos posts itself ("vmos"), so its own key capture lets them through.
+pub const MARKER: i64 = 0x766d6f73;
+
+/// Posts an arrow key press to the frontmost app.
+pub fn send_arrow(arrow: Arrow) {
+    let code = match arrow {
+        Arrow::Up => 126,
+        Arrow::Down => 125,
+        Arrow::Left => 123,
+        Arrow::Right => 124,
+    };
+    for down in [true, false] {
+        if let Some(e) = source().and_then(|s| CGEvent::new_keyboard_event(s, code, down).ok()) {
+            e.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, MARKER);
+            e.post(CGEventTapLocation::HID);
+        }
+    }
 }

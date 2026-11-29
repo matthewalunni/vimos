@@ -86,12 +86,12 @@ impl Search {
     }
 
     /// `n` after confirming.
-    pub fn next(&mut self) -> Option<SearchOutcome> {
+    pub fn next_match(&mut self) -> Option<SearchOutcome> {
         self.step(1)
     }
 
     /// `N` after confirming.
-    pub fn prev(&mut self) -> Option<SearchOutcome> {
+    pub fn prev_match(&mut self) -> Option<SearchOutcome> {
         self.step(self.matches.len().saturating_sub(1))
     }
 
@@ -194,17 +194,17 @@ mod tests {
         let (mut s, _) = Search::new(items(&["ab", "x", "ab", "ab"]));
         typed(&mut s, "ab");
         s.on_key(Key::Enter);
-        assert_eq!(s.next(), Some(SearchOutcome::Jump { id: 2, index: 1, total: 3 }));
-        assert_eq!(s.next(), Some(SearchOutcome::Jump { id: 3, index: 2, total: 3 }));
-        assert_eq!(s.next(), Some(SearchOutcome::Jump { id: 0, index: 0, total: 3 }));
-        assert_eq!(s.prev(), Some(SearchOutcome::Jump { id: 3, index: 2, total: 3 }));
+        assert_eq!(s.next_match(), Some(SearchOutcome::Jump { id: 2, index: 1, total: 3 }));
+        assert_eq!(s.next_match(), Some(SearchOutcome::Jump { id: 3, index: 2, total: 3 }));
+        assert_eq!(s.next_match(), Some(SearchOutcome::Jump { id: 0, index: 0, total: 3 }));
+        assert_eq!(s.prev_match(), Some(SearchOutcome::Jump { id: 3, index: 2, total: 3 }));
     }
 
     #[test]
     fn next_before_confirming_does_nothing() {
         let (mut s, _) = Search::new(items(&["ab"]));
         typed(&mut s, "a");
-        assert_eq!(s.next(), None);
+        assert_eq!(s.next_match(), None);
     }
 
     #[test]

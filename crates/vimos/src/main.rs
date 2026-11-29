@@ -3,7 +3,7 @@ use vimos::{config_path::config_path, daemon, ipc};
 use vimos_core::Config;
 use vimos_platform::Platform;
 
-const USAGE: &str = "usage: vimos daemon | hint | scroll | reload | doctor | dump [delay-seconds | --pid PID]";
+const USAGE: &str = "usage: vimos daemon | hint | scroll | grid | reload | doctor | dump [delay-seconds | --pid PID]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -15,7 +15,7 @@ fn main() {
                 1
             }
         },
-        Some(cmd @ ("hint" | "scroll" | "reload")) => match ipc::send(cmd) {
+        Some(cmd @ ("hint" | "scroll" | "grid" | "reload")) => match ipc::send(cmd) {
             Ok(()) => 0,
             Err(_) => {
                 eprintln!("vimos isn't answering: run `vimos doctor`, or see ~/Library/Logs/vimos.log");

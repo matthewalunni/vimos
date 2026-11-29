@@ -14,6 +14,7 @@ pub fn parse_command(line: &str) -> Option<Command> {
         "hint" => Some(Command::Hint),
         "scroll" => Some(Command::Scroll),
         "reload" => Some(Command::Reload),
+        "grid" => Some(Command::Grid),
         _ => None,
     }
 }
@@ -67,11 +68,12 @@ mod tests {
         assert_eq!(parse_command("hint\n"), Some(Command::Hint));
         assert_eq!(parse_command("  scroll "), Some(Command::Scroll));
         assert_eq!(parse_command("reload"), Some(Command::Reload));
+        assert_eq!(parse_command("grid"), Some(Command::Grid));
     }
 
     #[test]
     fn parse_rejects_unknown() {
-        assert_eq!(parse_command("grid"), None);
+        assert_eq!(parse_command("fly"), None);
         assert_eq!(parse_command(""), None);
     }
 

@@ -11,6 +11,7 @@ pub fn key_from_code(keycode: u16, shift: bool, cmd_ctrl_opt: bool) -> Key {
     match keycode {
         51 => return Key::Backspace,
         48 => return Key::Tab,
+        36 | 76 => return Key::Enter,
         _ => {}
     }
     let c = match keycode {
@@ -20,6 +21,7 @@ pub fn key_from_code(keycode: u16, shift: bool, cmd_ctrl_opt: bool) -> Key {
         29 => '0', 30 => ']', 31 => 'o', 32 => 'u', 33 => '[', 34 => 'i', 35 => 'p', 37 => 'l', 38 => 'j',
         39 => '\'', 40 => 'k', 41 => ';', 42 => '\\', 43 => ',', 44 => '/', 45 => 'n', 46 => 'm', 47 => '.',
         50 => '`',
+        49 => ' ',
         _ => return Key::Other,
     };
     Key::Char { c, shift }
@@ -43,6 +45,12 @@ mod tests {
         assert_eq!(key_from_code(51, false, false), Key::Backspace);
         assert_eq!(key_from_code(48, false, false), Key::Tab);
         assert_eq!(key_from_code(122, false, false), Key::Other); // F1
+    }
+
+    #[test]
+    fn enter_and_space_map() {
+        assert_eq!(key_from_code(36, false, false), Key::Enter);
+        assert_eq!(key_from_code(49, true, false), Key::Char { c: ' ', shift: true });
     }
 
     #[test]

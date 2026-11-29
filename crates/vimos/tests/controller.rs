@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 use vimos::controller::{Command, Controller};
-use vimos_core::{Action, Config, Edge, Element, ElementId, Key, Prefer, Rect, Role, ScrollArea, ScrollAreaId};
+use vimos_core::{Action, Arrow, Config, Edge, Element, ElementId, Key, Prefer, Rect, Role, ScrollArea, ScrollAreaId, SearchItem};
 use vimos_platform::{CaptureEvent, KeyCapture, Overlay, Platform, Result, WindowInfo};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -14,6 +14,12 @@ enum Rec {
     Perform(ElementId, Action, Prefer),
     Scroll(ScrollAreaId, f64, f64),
     ScrollTo(ScrollAreaId, Edge),
+    Arrow(Arrow),
+    Focus(ScrollAreaId),
+    Search(String, usize, Option<Rect>),
+    Reveal(u64),
+    Grid(Rect, usize),
+    ClickAt(f64, f64, bool),
 }
 
 const WIN: Rect = Rect { x: 0., y: 0., w: 1000., h: 800. };
@@ -46,6 +52,12 @@ impl Overlay for Fake {
     }
     fn hide(&self) {
         self.rec(Rec::Hide);
+    }
+    fn show_search(&self, _area: Rect, prompt: &str, matches: &[Rect], current: Option<Rect>) {
+        self.rec(Rec::Search(prompt.to_string(), matches.len(), current));
+    }
+    fn show_grid(&self, area: Rect, cells: &[(Rect, char)]) {
+        self.rec(Rec::Grid(area, cells.len()));
     }
 }
 
@@ -82,6 +94,29 @@ impl Platform for Fake {
     }
     fn scroll_to(&self, area: &ScrollArea, edge: Edge) -> Result<()> {
         self.rec(Rec::ScrollTo(area.id, edge));
+        Ok(())
+    }
+    fn send_arrow(&self, arrow: Arrow) -> Result<()> {
+        self.rec(Rec::Arrow(arrow));
+        Ok(())
+    }
+    fn focus_area(&self, area: &ScrollArea) -> Result<()> {
+        self.rec(Rec::Focus(area.id));
+        Ok(())
+    }
+    fn search_items(&self, _area: &ScrollArea) -> Result<Vec<SearchItem>> {
+        Ok(["Downloads", "Desktop", "Documents", "Music"]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| SearchItem { id: i as u64, text: t.to_string(), frame: Rect { x: 0., y: i as f64 * 20., w: 100., h: 20. } })
+            .collect())
+    }
+    fn reveal(&self, id: u64) -> Result<Option<Rect>> {
+        self.rec(Rec::Reveal(id));
+        Ok(Some(Rect { x: 0., y: id as f64 * 20., w: 100., h: 20. }))
+    }
+    fn click_at(&self, x: f64, y: f64, right: bool) -> Result<()> {
+        self.rec(Rec::ClickAt(x, y, right));
         Ok(())
     }
     fn overlay(&self) -> &dyn Overlay {
@@ -144,7 +179,7 @@ fn second_command_toggles_mode_off() {
     c.command(Command::Hint);
     assert_eq!(log(&c)[2..], [Rec::Stop, Rec::Hide]);
     c.command(Command::Scroll);
-    assert_eq!(log(&c)[4..], [Rec::Outline(Rect { x: 0., y: 0., w: 800., h: 600. }), Rec::Start]);
+    assert_eq!(log(&c)[4..], [Rec::Focus(ScrollAreaId(7)), Rec::Outline(Rect { x: 0., y: 0., w: 800., h: 600. }), Rec::Start]);
 }
 
 #[test]
@@ -152,9 +187,9 @@ fn interruption_ends_mode_and_releases_keys() {
     let mut c = controller(Fake::with_buttons(2), "");
     c.command(Command::Scroll);
     c.on_event(CaptureEvent::MouseDown);
-    assert_eq!(log(&c)[2..], [Rec::Stop, Rec::Hide]);
+    assert_eq!(log(&c)[3..], [Rec::Stop, Rec::Hide]);
     c.on_event(ch('j'));
-    assert_eq!(log(&c).len(), 4, "keys after the mode ended must do nothing");
+    assert_eq!(log(&c).len(), 5, "keys after the mode ended must do nothing");
 }
 
 #[test]
@@ -178,12 +213,94 @@ fn current_idle_check_cancels_hint() {
 }
 
 #[test]
-fn scroll_j_scrolls_active_area_by_line() {
-    let mut c = controller(Fake::with_buttons(0), "[scroll]\nline = 25");
+fn j_sends_down_arrow() {
+    let mut c = controller(Fake::with_buttons(0), "");
     c.command(Command::Scroll);
     c.on_event(ch('j'));
-    assert_eq!(log(&c)[2], Rec::Scroll(ScrollAreaId(7), 0., 25.));
+    assert_eq!(log(&c).last(), Some(&Rec::Arrow(Arrow::Down)));
     assert_eq!(c.hint_idle_generation(), None, "scroll mode has no idle timeout");
+}
+
+#[test]
+fn scroll_start_focuses_pane() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Scroll);
+    assert_eq!(log(&c)[..2], [Rec::Focus(ScrollAreaId(7)), Rec::Outline(Rect { x: 0., y: 0., w: 800., h: 600. })]);
+}
+
+#[test]
+fn slash_shows_search_prompt_and_enter_reveals() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Scroll);
+    c.on_event(ch('/'));
+    assert_eq!(log(&c).last(), Some(&Rec::Search("/".into(), 0, None)));
+    c.on_event(ch('d'));
+    c.on_event(ch('o'));
+    assert_eq!(log(&c).last(), Some(&Rec::Search("/do".into(), 2, Some(Rect { x: 0., y: 0., w: 100., h: 20. }))));
+    c.on_event(CaptureEvent::Key(Key::Enter));
+    let l = log(&c);
+    assert_eq!(l[l.len() - 2], Rec::Reveal(0));
+    assert_eq!(l[l.len() - 1], Rec::Search("/do [1/2]".into(), 0, Some(Rect { x: 0., y: 0., w: 100., h: 20. })));
+}
+
+#[test]
+fn n_after_search_goes_to_next_match() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Scroll);
+    for k in ['/', 'd', 'o'] {
+        c.on_event(ch(k));
+    }
+    c.on_event(CaptureEvent::Key(Key::Enter));
+    c.on_event(ch('n'));
+    assert!(log(&c).contains(&Rec::Reveal(2)));
+    c.on_event(CaptureEvent::Key(Key::Char { c: 'n', shift: true }));
+    assert_eq!(log(&c).iter().filter(|r| **r == Rec::Reveal(0)).count(), 2);
+    c.on_event(ch('j'));
+    assert_eq!(log(&c).last(), Some(&Rec::Arrow(Arrow::Down)), "other keys still scroll");
+}
+
+#[test]
+fn n_without_search_does_nothing() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Scroll);
+    let before = log(&c).len();
+    c.on_event(ch('n'));
+    assert!(log(&c)[before..].iter().all(|r| matches!(r, Rec::Outline(_))));
+}
+
+#[test]
+fn esc_clears_search_then_exits() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Scroll);
+    for k in ['/', 'd'] {
+        c.on_event(ch(k));
+    }
+    c.on_event(CaptureEvent::Key(Key::Enter));
+    c.on_event(CaptureEvent::Key(Key::Esc));
+    assert!(c.is_active());
+    assert!(matches!(log(&c).last(), Some(Rec::Outline(_))));
+    c.on_event(CaptureEvent::Key(Key::Esc));
+    assert!(!c.is_active());
+}
+
+#[test]
+fn grid_click_releases_keys_before_clicking() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Grid);
+    assert_eq!(log(&c)[..2], [Rec::Grid(WIN, 9), Rec::Start]);
+    c.on_event(ch('s'));
+    c.on_event(ch(' '));
+    let l = log(&c);
+    assert_eq!(l[l.len() - 3..], [Rec::Stop, Rec::Hide, Rec::ClickAt(500., 400., false)]);
+}
+
+#[test]
+fn grid_idle_timer_applies() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Grid);
+    let g = c.hint_idle_generation().expect("grid has an idle timer");
+    c.on_idle(g);
+    assert!(!c.is_active());
 }
 
 #[test]
@@ -191,7 +308,7 @@ fn scroll_esc_exits() {
     let mut c = controller(Fake::with_buttons(0), "");
     c.command(Command::Scroll);
     c.on_event(CaptureEvent::Key(Key::Esc));
-    assert_eq!(log(&c)[2..], [Rec::Stop, Rec::Hide]);
+    assert_eq!(log(&c)[3..], [Rec::Stop, Rec::Hide]);
 }
 
 #[test]

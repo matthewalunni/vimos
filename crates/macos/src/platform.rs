@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
-use vimos_core::{Action, Edge, Element, ElementId, Prefer, Rect, ScrollArea, ScrollAreaId};
+use vimos_core::{Action, Arrow, Edge, Element, ElementId, Prefer, Rect, ScrollArea, ScrollAreaId, SearchItem};
 use vimos_platform::{KeyCapture, Overlay, Platform, PlatformError, Result, WindowInfo};
 
 /// A scan finding fewer than this in a just-primed Electron app triggers one retry.
@@ -26,6 +26,7 @@ struct Last {
     window: Option<CFType>,
     elements: Vec<CFType>,
     areas: Vec<CFType>,
+    search: Vec<CFType>,
 }
 
 pub struct MacPlatform {
@@ -219,6 +220,54 @@ impl Platform for MacPlatform {
 
     fn scroll_to(&self, area: &ScrollArea, edge: Edge) -> Result<()> {
         input::scroll_to(input::center(area.frame), edge);
+        Ok(())
+    }
+
+    fn send_arrow(&self, arrow: Arrow) -> Result<()> {
+        input::send_arrow(arrow);
+        Ok(())
+    }
+
+    fn focus_area(&self, area: &ScrollArea) -> Result<()> {
+        let Some(el) = self.last.borrow().areas.get(area.id.0 as usize).cloned() else { return Ok(()) };
+        const FOCUSABLE: [&str; 5] = ["AXOutline", "AXTable", "AXList", "AXTextArea", "AXWebArea"];
+        let target = ax::children(&el)
+            .into_iter()
+            .find(|c| ax::attr(c, "AXRole").and_then(|r| ax::string(&r)).is_some_and(|r| FOCUSABLE.contains(&r.as_str())))
+            .unwrap_or(el);
+        ax::set_bool(&target, "AXFocused", true);
+        Ok(())
+    }
+
+    fn search_items(&self, area: &ScrollArea) -> Result<Vec<SearchItem>> {
+        let Some(el) = self.last.borrow().areas.get(area.id.0 as usize).cloned() else { return Ok(vec![]) };
+        let found = ax::search_items(&el);
+        let mut last = self.last.borrow_mut();
+        last.search.clear();
+        let mut out = Vec::with_capacity(found.len());
+        for (i, f) in found.into_iter().enumerate() {
+            last.search.push(f.element);
+            out.push(SearchItem { id: i as u64, text: f.text, frame: f.frame.unwrap_or(Rect { x: 0., y: 0., w: 0., h: 0. }) });
+        }
+        Ok(out)
+    }
+
+    fn reveal(&self, id: u64) -> Result<Option<Rect>> {
+        let Some(el) = self.last.borrow().search.get(id as usize).cloned() else { return Ok(None) };
+        ax::perform(&el, "AXScrollToVisible");
+        // Give the app a moment to move the item before reading its new frame.
+        std::thread::sleep(Duration::from_millis(40));
+        let frame = ax::frame(&el);
+        if ax::set_bool(&el, "AXSelected", true) != 0
+            && let Some(f) = frame
+        {
+            input::click(input::center(f), false);
+        }
+        Ok(frame)
+    }
+
+    fn click_at(&self, x: f64, y: f64, right: bool) -> Result<()> {
+        input::click(core_graphics::geometry::CGPoint::new(x, y), right);
         Ok(())
     }
 

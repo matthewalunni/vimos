@@ -88,6 +88,31 @@ fn bounds(rects: impl Iterator<Item = Rect>) -> Option<Rect> {
     })
 }
 
+impl MacOverlay {
+    /// A yellow border around `frame` (AX coordinates) inside the panel covering `screen`.
+    fn outline(&self, view: &NSView, screen: Rect, frame: Rect, width: f64) {
+        let local = Rect { x: frame.x - screen.x, y: screen.h - (frame.y - screen.y) - frame.h, ..frame };
+        let outline = NSBox::initWithFrame(self.mtm.alloc(), ns_rect(local));
+        outline.setBoxType(NSBoxType::Custom);
+        outline.setTitlePosition(NSTitlePosition::NoTitle);
+        outline.setBorderWidth(width);
+        outline.setBorderColor(&yellow());
+        outline.setFillColor(&NSColor::clearColor());
+        view.addSubview(&outline);
+    }
+
+    /// A plain label in the hint style.
+    fn label(&self, text: &str) -> Retained<NSTextField> {
+        let field = NSTextField::labelWithString(&NSString::from_str(&format!(" {text} ")), self.mtm);
+        field.setFont(Some(&NSFont::boldSystemFontOfSize(self.font_size)));
+        field.setDrawsBackground(true);
+        field.setBackgroundColor(Some(&yellow()));
+        field.setTextColor(Some(&NSColor::blackColor()));
+        field.sizeToFit();
+        field
+    }
+}
+
 impl Overlay for MacOverlay {
     fn show_labels(&self, labels: &[(Rect, String)], typed: &str) {
         let (view, screen) = self.prepare(bounds(labels.iter().map(|(r, _)| *r)));
@@ -120,14 +145,40 @@ impl Overlay for MacOverlay {
 
     fn show_outline(&self, frame: Rect) {
         let (view, screen) = self.prepare(Some(frame));
-        let local = Rect { x: frame.x - screen.x, y: screen.h - (frame.y - screen.y) - frame.h, ..frame };
-        let outline = NSBox::initWithFrame(self.mtm.alloc(), ns_rect(local));
-        outline.setBoxType(NSBoxType::Custom);
-        outline.setTitlePosition(NSTitlePosition::NoTitle);
-        outline.setBorderWidth(3.0);
-        outline.setBorderColor(&yellow());
-        outline.setFillColor(&NSColor::clearColor());
-        view.addSubview(&outline);
+        self.outline(&view, screen, frame, 3.0);
+        self.panel.orderFrontRegardless();
+    }
+
+    fn show_search(&self, area: Rect, prompt: &str, matches: &[Rect], current: Option<Rect>) {
+        let (view, screen) = self.prepare(Some(area));
+        self.outline(&view, screen, area, 1.0);
+        for m in matches.iter().filter(|m| m.w > 0.0 && m.intersection(&area).is_some()) {
+            self.outline(&view, screen, *m, 1.5);
+        }
+        if let Some(c) = current.filter(|c| c.w > 0.0) {
+            self.outline(&view, screen, c, 3.5);
+        }
+        let text = self.label(prompt);
+        let h = text.frame().size.height;
+        let at = Rect { x: area.x + 8.0, y: area.y + area.h - h - 8.0, w: 0.0, h };
+        let (x, y) = label_origin_in(screen, at, h);
+        text.setFrameOrigin(NSPoint::new(x, y));
+        view.addSubview(&text);
+        self.panel.orderFrontRegardless();
+    }
+
+    fn show_grid(&self, area: Rect, cells: &[(Rect, char)]) {
+        let (view, screen) = self.prepare(Some(area));
+        for (cell, key) in cells {
+            self.outline(&view, screen, *cell, 1.0);
+            let text = self.label(&key.to_ascii_uppercase().to_string());
+            text.sizeToFit();
+            let size = text.frame().size;
+            let centre = Rect { x: cell.x + (cell.w - size.width) / 2.0, y: cell.y + (cell.h - size.height) / 2.0, w: size.width, h: size.height };
+            let (x, y) = label_origin_in(screen, centre, size.height);
+            text.setFrameOrigin(NSPoint::new(x, y));
+            view.addSubview(&text);
+        }
         self.panel.orderFrontRegardless();
     }
 

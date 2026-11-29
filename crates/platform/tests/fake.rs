@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use vimos_core::{Action, Edge, Element, ElementId, HintMode, HintOutcome, Key, Prefer, Rect, Role, ScrollArea, ScrollAreaId};
+use vimos_core::{Action, Arrow, Edge, SearchItem, Element, ElementId, HintMode, HintOutcome, Key, Prefer, Rect, Role, ScrollArea, ScrollAreaId};
 use std::sync::{Arc, Mutex};
 use vimos_platform::{CaptureEvent, KeyCapture, Overlay, Platform, Result, WindowInfo};
 
@@ -8,6 +8,8 @@ impl Overlay for NoOverlay {
     fn show_labels(&self, _: &[(Rect, String)], _: &str) {}
     fn show_outline(&self, _: Rect) {}
     fn hide(&self) {}
+    fn show_search(&self, _: Rect, _: &str, _: &[Rect], _: Option<Rect>) {}
+    fn show_grid(&self, _: Rect, _: &[(Rect, char)]) {}
 }
 
 /// Delivers one key, then reports that the OS turned the tap off.
@@ -52,6 +54,21 @@ impl Platform for FakePlatform {
         Ok(())
     }
     fn scroll_to(&self, _: &ScrollArea, _: Edge) -> Result<()> {
+        Ok(())
+    }
+    fn send_arrow(&self, _: Arrow) -> Result<()> {
+        Ok(())
+    }
+    fn focus_area(&self, _: &ScrollArea) -> Result<()> {
+        Ok(())
+    }
+    fn search_items(&self, _: &ScrollArea) -> Result<Vec<SearchItem>> {
+        Ok(vec![])
+    }
+    fn reveal(&self, _: u64) -> Result<Option<Rect>> {
+        Ok(None)
+    }
+    fn click_at(&self, _: f64, _: f64, _: bool) -> Result<()> {
         Ok(())
     }
     fn overlay(&self) -> &dyn Overlay {
