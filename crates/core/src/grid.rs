@@ -8,8 +8,15 @@ pub const MIN_CELL: f64 = 6.0;
 
 #[derive(Debug, PartialEq)]
 pub enum GridOutcome {
-    Show { area: Rect, cells: Vec<(Rect, char)> },
-    Click { x: f64, y: f64, right: bool },
+    Show {
+        area: Rect,
+        cells: Vec<(Rect, char)>,
+    },
+    Click {
+        x: f64,
+        y: f64,
+        right: bool,
+    },
     Cancel,
 }
 
@@ -24,13 +31,26 @@ fn cells(area: Rect) -> Vec<(Rect, char)> {
     GRID_KEYS
         .iter()
         .enumerate()
-        .map(|(i, &k)| (Rect { x: area.x + (i % 3) as f64 * w, y: area.y + (i / 3) as f64 * h, w, h }, k))
+        .map(|(i, &k)| {
+            (
+                Rect {
+                    x: area.x + (i % 3) as f64 * w,
+                    y: area.y + (i / 3) as f64 * h,
+                    w,
+                    h,
+                },
+                k,
+            )
+        })
         .collect()
 }
 
 impl GridMode {
     pub fn new(area: Rect) -> (GridMode, GridOutcome) {
-        let grid = GridMode { stack: vec![area], done: false };
+        let grid = GridMode {
+            stack: vec![area],
+            done: false,
+        };
         let outcome = grid.show();
         (grid, outcome)
     }
@@ -53,7 +73,11 @@ impl GridMode {
             }
             Key::Char { c: ' ', shift } => {
                 self.done = true;
-                GridOutcome::Click { x: area.x + area.w / 2.0, y: area.y + area.h / 2.0, right: shift }
+                GridOutcome::Click {
+                    x: area.x + area.w / 2.0,
+                    y: area.y + area.h / 2.0,
+                    right: shift,
+                }
             }
             Key::Char { c, .. } => {
                 let c = c.to_ascii_lowercase();
@@ -74,7 +98,10 @@ impl GridMode {
 
     fn show(&self) -> GridOutcome {
         let area = *self.stack.last().expect("grid stack is never empty");
-        GridOutcome::Show { area, cells: cells(area) }
+        GridOutcome::Show {
+            area,
+            cells: cells(area),
+        }
     }
 }
 
@@ -83,7 +110,12 @@ mod tests {
     use super::*;
     use crate::{Key, Rect};
 
-    const AREA: Rect = Rect { x: 0., y: 0., w: 900., h: 600. };
+    const AREA: Rect = Rect {
+        x: 0.,
+        y: 0.,
+        w: 900.,
+        h: 600.,
+    };
     fn ch(c: char) -> Key {
         Key::Char { c, shift: false }
     }
@@ -99,42 +131,134 @@ mod tests {
         let (_, o) = GridMode::new(AREA);
         let c = cells(&o);
         assert_eq!(c.len(), 9);
-        assert_eq!(c[0], (Rect { x: 0., y: 0., w: 300., h: 200. }, 'q'));
-        assert_eq!(c[4], (Rect { x: 300., y: 200., w: 300., h: 200. }, 's'));
-        assert_eq!(c[8], (Rect { x: 600., y: 400., w: 300., h: 200. }, 'c'));
+        assert_eq!(
+            c[0],
+            (
+                Rect {
+                    x: 0.,
+                    y: 0.,
+                    w: 300.,
+                    h: 200.
+                },
+                'q'
+            )
+        );
+        assert_eq!(
+            c[4],
+            (
+                Rect {
+                    x: 300.,
+                    y: 200.,
+                    w: 300.,
+                    h: 200.
+                },
+                's'
+            )
+        );
+        assert_eq!(
+            c[8],
+            (
+                Rect {
+                    x: 600.,
+                    y: 400.,
+                    w: 300.,
+                    h: 200.
+                },
+                'c'
+            )
+        );
     }
 
     #[test]
     fn key_zooms_into_its_cell() {
         let (mut g, _) = GridMode::new(AREA);
         let o = g.on_key(ch('d'));
-        assert!(matches!(o, GridOutcome::Show { area: Rect { x: 600., y: 200., w: 300., h: 200. }, .. }));
-        assert_eq!(cells(&o)[0].0, Rect { x: 600., y: 200., w: 100., h: 200. / 3. });
+        assert!(matches!(
+            o,
+            GridOutcome::Show {
+                area: Rect {
+                    x: 600.,
+                    y: 200.,
+                    w: 300.,
+                    h: 200.
+                },
+                ..
+            }
+        ));
+        assert_eq!(
+            cells(&o)[0].0,
+            Rect {
+                x: 600.,
+                y: 200.,
+                w: 100.,
+                h: 200. / 3.
+            }
+        );
     }
 
     #[test]
     fn backspace_zooms_out() {
         let (mut g, _) = GridMode::new(AREA);
         g.on_key(ch('d'));
-        assert!(matches!(g.on_key(Key::Backspace), GridOutcome::Show { area: AREA, .. }));
-        assert!(matches!(g.on_key(Key::Backspace), GridOutcome::Show { area: AREA, .. }));
+        assert!(matches!(
+            g.on_key(Key::Backspace),
+            GridOutcome::Show { area: AREA, .. }
+        ));
+        assert!(matches!(
+            g.on_key(Key::Backspace),
+            GridOutcome::Show { area: AREA, .. }
+        ));
     }
 
     #[test]
     fn space_clicks_centre_shift_right_clicks() {
         let (mut g, _) = GridMode::new(AREA);
         g.on_key(ch('s'));
-        assert_eq!(g.on_key(ch(' ')), GridOutcome::Click { x: 450., y: 300., right: false });
+        assert_eq!(
+            g.on_key(ch(' ')),
+            GridOutcome::Click {
+                x: 450.,
+                y: 300.,
+                right: false
+            }
+        );
         let (mut g, _) = GridMode::new(AREA);
-        assert_eq!(g.on_key(Key::Char { c: ' ', shift: true }), GridOutcome::Click { x: 450., y: 300., right: true });
+        assert_eq!(
+            g.on_key(Key::Char {
+                c: ' ',
+                shift: true
+            }),
+            GridOutcome::Click {
+                x: 450.,
+                y: 300.,
+                right: true
+            }
+        );
     }
 
     #[test]
     fn zoom_stops_at_tiny_cells() {
-        let (mut g, _) = GridMode::new(Rect { x: 0., y: 0., w: 30., h: 30. });
-        assert!(matches!(g.on_key(ch('q')), GridOutcome::Show { area: Rect { w: 10., .. }, .. }));
+        let (mut g, _) = GridMode::new(Rect {
+            x: 0.,
+            y: 0.,
+            w: 30.,
+            h: 30.,
+        });
+        assert!(matches!(
+            g.on_key(ch('q')),
+            GridOutcome::Show {
+                area: Rect { w: 10., .. },
+                ..
+            }
+        ));
         // The next cells would be 3.3 pt wide, under MIN_CELL: stay put.
-        assert!(matches!(g.on_key(ch('q')), GridOutcome::Show { area: Rect { w: 10., .. }, .. }));
+        assert!(matches!(
+            g.on_key(ch('q')),
+            GridOutcome::Show {
+                area: Rect { w: 10., .. },
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -150,6 +274,9 @@ mod tests {
     #[test]
     fn other_keys_are_ignored() {
         let (mut g, _) = GridMode::new(AREA);
-        assert!(matches!(g.on_key(ch('p')), GridOutcome::Show { area: AREA, .. }));
+        assert!(matches!(
+            g.on_key(ch('p')),
+            GridOutcome::Show { area: AREA, .. }
+        ));
     }
 }

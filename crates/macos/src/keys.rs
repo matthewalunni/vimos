@@ -15,11 +15,52 @@ pub fn key_from_code(keycode: u16, shift: bool, cmd_ctrl_opt: bool) -> Key {
         _ => {}
     }
     let c = match keycode {
-        0 => 'a', 1 => 's', 2 => 'd', 3 => 'f', 4 => 'h', 5 => 'g', 6 => 'z', 7 => 'x', 8 => 'c', 9 => 'v',
-        11 => 'b', 12 => 'q', 13 => 'w', 14 => 'e', 15 => 'r', 16 => 'y', 17 => 't', 18 => '1', 19 => '2',
-        20 => '3', 21 => '4', 22 => '6', 23 => '5', 24 => '=', 25 => '9', 26 => '7', 27 => '-', 28 => '8',
-        29 => '0', 30 => ']', 31 => 'o', 32 => 'u', 33 => '[', 34 => 'i', 35 => 'p', 37 => 'l', 38 => 'j',
-        39 => '\'', 40 => 'k', 41 => ';', 42 => '\\', 43 => ',', 44 => '/', 45 => 'n', 46 => 'm', 47 => '.',
+        0 => 'a',
+        1 => 's',
+        2 => 'd',
+        3 => 'f',
+        4 => 'h',
+        5 => 'g',
+        6 => 'z',
+        7 => 'x',
+        8 => 'c',
+        9 => 'v',
+        11 => 'b',
+        12 => 'q',
+        13 => 'w',
+        14 => 'e',
+        15 => 'r',
+        16 => 'y',
+        17 => 't',
+        18 => '1',
+        19 => '2',
+        20 => '3',
+        21 => '4',
+        22 => '6',
+        23 => '5',
+        24 => '=',
+        25 => '9',
+        26 => '7',
+        27 => '-',
+        28 => '8',
+        29 => '0',
+        30 => ']',
+        31 => 'o',
+        32 => 'u',
+        33 => '[',
+        34 => 'i',
+        35 => 'p',
+        37 => 'l',
+        38 => 'j',
+        39 => '\'',
+        40 => 'k',
+        41 => ';',
+        42 => '\\',
+        43 => ',',
+        44 => '/',
+        45 => 'n',
+        46 => 'm',
+        47 => '.',
         50 => '`',
         49 => ' ',
         _ => return Key::Other,
@@ -34,9 +75,27 @@ mod tests {
 
     #[test]
     fn letters_map_to_base_char() {
-        assert_eq!(key_from_code(0, false, false), Key::Char { c: 'a', shift: false });
-        assert_eq!(key_from_code(38, false, false), Key::Char { c: 'j', shift: false });
-        assert_eq!(key_from_code(41, false, false), Key::Char { c: ';', shift: false });
+        assert_eq!(
+            key_from_code(0, false, false),
+            Key::Char {
+                c: 'a',
+                shift: false
+            }
+        );
+        assert_eq!(
+            key_from_code(38, false, false),
+            Key::Char {
+                c: 'j',
+                shift: false
+            }
+        );
+        assert_eq!(
+            key_from_code(41, false, false),
+            Key::Char {
+                c: ';',
+                shift: false
+            }
+        );
     }
 
     #[test]
@@ -50,12 +109,24 @@ mod tests {
     #[test]
     fn enter_and_space_map() {
         assert_eq!(key_from_code(36, false, false), Key::Enter);
-        assert_eq!(key_from_code(49, true, false), Key::Char { c: ' ', shift: true });
+        assert_eq!(
+            key_from_code(49, true, false),
+            Key::Char {
+                c: ' ',
+                shift: true
+            }
+        );
     }
 
     #[test]
     fn shift_is_reported_not_applied() {
-        assert_eq!(key_from_code(5, true, false), Key::Char { c: 'g', shift: true });
+        assert_eq!(
+            key_from_code(5, true, false),
+            Key::Char {
+                c: 'g',
+                shift: true
+            }
+        );
     }
 
     #[test]
@@ -67,6 +138,10 @@ mod tests {
     #[test]
     fn command_held_maps_to_other() {
         assert_eq!(key_from_code(0, false, true), Key::Other);
-        assert_eq!(key_from_code(53, false, true), Key::Esc, "Esc always cancels");
+        assert_eq!(
+            key_from_code(53, false, true),
+            Key::Esc,
+            "Esc always cancels"
+        );
     }
 }

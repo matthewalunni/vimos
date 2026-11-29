@@ -1,6 +1,9 @@
 //! Synthesized mouse clicks and scrolls, posted at the HID level like real input.
 use crate::coords::wheel_delta;
-use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField, ScrollEventUnit};
+use core_graphics::event::{
+    CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField,
+    ScrollEventUnit,
+};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint;
 use vimos_core::{Arrow, Edge, Rect};
@@ -27,9 +30,17 @@ pub fn move_to(at: CGPoint) {
 pub fn click(at: CGPoint, right: bool) {
     move_to(at);
     let (down, up, button) = if right {
-        (CGEventType::RightMouseDown, CGEventType::RightMouseUp, CGMouseButton::Right)
+        (
+            CGEventType::RightMouseDown,
+            CGEventType::RightMouseUp,
+            CGMouseButton::Right,
+        )
     } else {
-        (CGEventType::LeftMouseDown, CGEventType::LeftMouseUp, CGMouseButton::Left)
+        (
+            CGEventType::LeftMouseDown,
+            CGEventType::LeftMouseUp,
+            CGMouseButton::Left,
+        )
     };
     post_mouse(down, at, button);
     post_mouse(up, at, button);
@@ -38,7 +49,17 @@ pub fn click(at: CGPoint, right: bool) {
 /// Scrolls the view under `at`. Core convention: `dy > 0` scrolls down, `dx > 0` right.
 pub fn scroll_at(at: CGPoint, dx: f64, dy: f64) {
     move_to(at);
-    let Some(e) = source().and_then(|s| CGEvent::new_scroll_event(s, ScrollEventUnit::PIXEL, 2, wheel_delta(dy), wheel_delta(dx), 0).ok()) else {
+    let Some(e) = source().and_then(|s| {
+        CGEvent::new_scroll_event(
+            s,
+            ScrollEventUnit::PIXEL,
+            2,
+            wheel_delta(dy),
+            wheel_delta(dx),
+            0,
+        )
+        .ok()
+    }) else {
         return;
     };
     e.set_location(at);

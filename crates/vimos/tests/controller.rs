@@ -1,7 +1,10 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 use vimos::controller::{Command, Controller};
-use vimos_core::{Action, Arrow, Config, Edge, Element, ElementId, Key, Prefer, Rect, Role, ScrollArea, ScrollAreaId, SearchItem, WINDOW_AREA};
+use vimos_core::{
+    Action, Arrow, Config, Edge, Element, ElementId, Key, Prefer, Rect, Role, ScrollArea,
+    ScrollAreaId, SearchItem, WINDOW_AREA,
+};
 use vimos_platform::{CaptureEvent, KeyCapture, Overlay, Platform, Result, WindowInfo};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -22,7 +25,12 @@ enum Rec {
     ClickAt(f64, f64, bool),
 }
 
-const WIN: Rect = Rect { x: 0., y: 0., w: 1000., h: 800. };
+const WIN: Rect = Rect {
+    x: 0.,
+    y: 0.,
+    w: 1000.,
+    h: 800.,
+};
 
 #[derive(Default)]
 struct Fake {
@@ -34,9 +42,32 @@ struct Fake {
 impl Fake {
     fn with_buttons(n: u64) -> Fake {
         let elements = (0..n)
-            .map(|i| Element { id: ElementId(i), role: Role::Button, frame: Rect { x: 10., y: 10. + i as f64 * 30., w: 100. - i as f64, h: 20. }, pressable: true })
+            .map(|i| Element {
+                id: ElementId(i),
+                role: Role::Button,
+                frame: Rect {
+                    x: 10.,
+                    y: 10. + i as f64 * 30.,
+                    w: 100. - i as f64,
+                    h: 20.,
+                },
+                pressable: true,
+            })
             .collect();
-        Fake { elements, areas: vec![ScrollArea { id: ScrollAreaId(7), frame: Rect { x: 0., y: 0., w: 800., h: 600. }, wheel_only: false }], ..Default::default() }
+        Fake {
+            elements,
+            areas: vec![ScrollArea {
+                id: ScrollAreaId(7),
+                frame: Rect {
+                    x: 0.,
+                    y: 0.,
+                    w: 800.,
+                    h: 600.,
+                },
+                wheel_only: false,
+            }],
+            ..Default::default()
+        }
     }
     fn rec(&self, r: Rec) {
         self.log.borrow_mut().push(r);
@@ -73,7 +104,10 @@ impl KeyCapture for Fake {
 
 impl Platform for Fake {
     fn focused_window(&self) -> Result<WindowInfo> {
-        Ok(WindowInfo { app_id: "com.tinyspeck.slackmacgap".into(), frame: WIN })
+        Ok(WindowInfo {
+            app_id: "com.tinyspeck.slackmacgap".into(),
+            frame: WIN,
+        })
     }
     fn actionable_elements(&self, _: &WindowInfo) -> Result<Vec<Element>> {
         Ok(self.elements.clone())
@@ -108,12 +142,26 @@ impl Platform for Fake {
         Ok(["Downloads", "Desktop", "Documents", "Music"]
             .iter()
             .enumerate()
-            .map(|(i, t)| SearchItem { id: i as u64, text: t.to_string(), frame: Rect { x: 0., y: i as f64 * 20., w: 100., h: 20. } })
+            .map(|(i, t)| SearchItem {
+                id: i as u64,
+                text: t.to_string(),
+                frame: Rect {
+                    x: 0.,
+                    y: i as f64 * 20.,
+                    w: 100.,
+                    h: 20.,
+                },
+            })
             .collect())
     }
     fn reveal(&self, id: u64) -> Result<Option<Rect>> {
         self.rec(Rec::Reveal(id));
-        Ok(Some(Rect { x: 0., y: id as f64 * 20., w: 100., h: 20. }))
+        Ok(Some(Rect {
+            x: 0.,
+            y: id as f64 * 20.,
+            w: 100.,
+            h: 20.,
+        }))
     }
     fn click_at(&self, x: f64, y: f64, right: bool) -> Result<()> {
         self.rec(Rec::ClickAt(x, y, right));
@@ -142,15 +190,28 @@ fn log(c: &Controller<Fake>) -> Vec<Rec> {
 fn hint_shows_labels_and_starts_capture() {
     let mut c = controller(Fake::with_buttons(2), "");
     c.command(Command::Hint);
-    assert_eq!(log(&c), vec![Rec::Labels(vec!["a".into(), "s".into()]), Rec::Start]);
+    assert_eq!(
+        log(&c),
+        vec![Rec::Labels(vec!["a".into(), "s".into()]), Rec::Start]
+    );
 }
 
 #[test]
 fn typing_label_performs_after_releasing_keys() {
-    let mut c = controller(Fake::with_buttons(2), "[apps.\"com.tinyspeck.slackmacgap\"]\nprefer = \"click\"");
+    let mut c = controller(
+        Fake::with_buttons(2),
+        "[apps.\"com.tinyspeck.slackmacgap\"]\nprefer = \"click\"",
+    );
     c.command(Command::Hint);
     c.on_event(ch('s'));
-    assert_eq!(log(&c)[2..], [Rec::Stop, Rec::Hide, Rec::Perform(ElementId(1), Action::Activate, Prefer::Click)]);
+    assert_eq!(
+        log(&c)[2..],
+        [
+            Rec::Stop,
+            Rec::Hide,
+            Rec::Perform(ElementId(1), Action::Activate, Prefer::Click)
+        ]
+    );
     assert_eq!(c.hint_idle_generation(), None);
 }
 
@@ -160,7 +221,9 @@ fn partial_label_redraws_narrowed() {
     c.command(Command::Hint);
     let before = log(&c).len();
     c.on_event(ch('a'));
-    let Rec::Labels(shown) = &log(&c)[before] else { panic!("expected redraw") };
+    let Rec::Labels(shown) = &log(&c)[before] else {
+        panic!("expected redraw")
+    };
     assert!(!shown.is_empty() && shown.iter().all(|l| l.starts_with('a')));
 }
 
@@ -179,7 +242,19 @@ fn second_command_toggles_mode_off() {
     c.command(Command::Hint);
     assert_eq!(log(&c)[2..], [Rec::Stop, Rec::Hide]);
     c.command(Command::Scroll);
-    assert_eq!(log(&c)[4..], [Rec::Focus(ScrollAreaId(7)), Rec::Outline(Rect { x: 0., y: 0., w: 800., h: 600. }), Rec::Start]);
+    assert_eq!(
+        log(&c)[4..],
+        [
+            Rec::Focus(ScrollAreaId(7)),
+            Rec::Outline(Rect {
+                x: 0.,
+                y: 0.,
+                w: 800.,
+                h: 600.
+            }),
+            Rec::Start
+        ]
+    );
 }
 
 #[test]
@@ -189,7 +264,11 @@ fn interruption_ends_mode_and_releases_keys() {
     c.on_event(CaptureEvent::MouseDown);
     assert_eq!(log(&c)[3..], [Rec::Stop, Rec::Hide]);
     c.on_event(ch('j'));
-    assert_eq!(log(&c).len(), 5, "keys after the mode ended must do nothing");
+    assert_eq!(
+        log(&c).len(),
+        5,
+        "keys after the mode ended must do nothing"
+    );
 }
 
 #[test]
@@ -218,14 +297,29 @@ fn j_sends_down_arrow() {
     c.command(Command::Scroll);
     c.on_event(ch('j'));
     assert_eq!(log(&c).last(), Some(&Rec::Arrow(Arrow::Down)));
-    assert_eq!(c.hint_idle_generation(), None, "scroll mode has no idle timeout");
+    assert_eq!(
+        c.hint_idle_generation(),
+        None,
+        "scroll mode has no idle timeout"
+    );
 }
 
 #[test]
 fn scroll_start_focuses_pane() {
     let mut c = controller(Fake::with_buttons(0), "");
     c.command(Command::Scroll);
-    assert_eq!(log(&c)[..2], [Rec::Focus(ScrollAreaId(7)), Rec::Outline(Rect { x: 0., y: 0., w: 800., h: 600. })]);
+    assert_eq!(
+        log(&c)[..2],
+        [
+            Rec::Focus(ScrollAreaId(7)),
+            Rec::Outline(Rect {
+                x: 0.,
+                y: 0.,
+                w: 800.,
+                h: 600.
+            })
+        ]
+    );
 }
 
 #[test]
@@ -236,11 +330,35 @@ fn slash_shows_search_prompt_and_enter_reveals() {
     assert_eq!(log(&c).last(), Some(&Rec::Search("/".into(), 0, None)));
     c.on_event(ch('d'));
     c.on_event(ch('o'));
-    assert_eq!(log(&c).last(), Some(&Rec::Search("/do".into(), 2, Some(Rect { x: 0., y: 0., w: 100., h: 20. }))));
+    assert_eq!(
+        log(&c).last(),
+        Some(&Rec::Search(
+            "/do".into(),
+            2,
+            Some(Rect {
+                x: 0.,
+                y: 0.,
+                w: 100.,
+                h: 20.
+            })
+        ))
+    );
     c.on_event(CaptureEvent::Key(Key::Enter));
     let l = log(&c);
     assert_eq!(l[l.len() - 2], Rec::Reveal(0));
-    assert_eq!(l[l.len() - 1], Rec::Search("/do [1/2]".into(), 0, Some(Rect { x: 0., y: 0., w: 100., h: 20. })));
+    assert_eq!(
+        l[l.len() - 1],
+        Rec::Search(
+            "/do [1/2]".into(),
+            0,
+            Some(Rect {
+                x: 0.,
+                y: 0.,
+                w: 100.,
+                h: 20.
+            })
+        )
+    );
 }
 
 #[test]
@@ -253,11 +371,18 @@ fn n_after_search_goes_to_next_match() {
     c.on_event(CaptureEvent::Key(Key::Enter));
     c.on_event(ch('n'));
     assert!(log(&c).contains(&Rec::Reveal(2)));
-    c.on_event(CaptureEvent::Key(Key::Char { c: 'n', shift: true }));
+    c.on_event(CaptureEvent::Key(Key::Char {
+        c: 'n',
+        shift: true,
+    }));
     assert_eq!(log(&c).iter().filter(|r| **r == Rec::Reveal(0)).count(), 2);
     c.on_event(ch('j'));
     let l = log(&c);
-    assert_eq!(l[l.len() - 2], Rec::Arrow(Arrow::Down), "other keys still scroll");
+    assert_eq!(
+        l[l.len() - 2],
+        Rec::Arrow(Arrow::Down),
+        "other keys still scroll"
+    );
     assert!(matches!(l[l.len() - 1], Rec::Outline(_)));
 }
 
@@ -267,7 +392,11 @@ fn n_without_search_does_nothing() {
     c.command(Command::Scroll);
     let before = log(&c).len();
     c.on_event(ch('n'));
-    assert!(log(&c)[before..].iter().all(|r| matches!(r, Rec::Outline(_))));
+    assert!(
+        log(&c)[before..]
+            .iter()
+            .all(|r| matches!(r, Rec::Outline(_)))
+    );
 }
 
 #[test]
@@ -293,7 +422,10 @@ fn grid_click_releases_keys_before_clicking() {
     c.on_event(ch('s'));
     c.on_event(ch(' '));
     let l = log(&c);
-    assert_eq!(l[l.len() - 3..], [Rec::Stop, Rec::Hide, Rec::ClickAt(500., 400., false)]);
+    assert_eq!(
+        l[l.len() - 3..],
+        [Rec::Stop, Rec::Hide, Rec::ClickAt(500., 400., false)]
+    );
 }
 
 #[test]
@@ -310,18 +442,48 @@ fn scroll_without_panes_falls_back_to_the_window() {
     let mut c = controller(Fake::default(), "");
     c.command(Command::Scroll);
     assert!(c.is_active());
-    assert_eq!(log(&c), [Rec::Outline(WIN), Rec::Start], "outlines the window and focuses nothing");
+    assert_eq!(
+        log(&c),
+        [Rec::Outline(WIN), Rec::Start],
+        "outlines the window and focuses nothing"
+    );
     c.on_event(ch('j'));
     c.on_event(ch('u'));
-    assert_eq!(log(&c)[2..], [Rec::Scroll(WINDOW_AREA, 0., 40.), Rec::Scroll(WINDOW_AREA, 0., -400.)], "j scrolls the wheel, no arrow key");
+    assert_eq!(
+        log(&c)[2..],
+        [
+            Rec::Scroll(WINDOW_AREA, 0., 40.),
+            Rec::Scroll(WINDOW_AREA, 0., -400.)
+        ],
+        "j scrolls the wheel, no arrow key"
+    );
 }
 
 #[test]
 fn wheel_only_pane_is_not_focused() {
-    let chat = ScrollArea { id: ScrollAreaId(3), frame: Rect { x: 300., y: 0., w: 700., h: 800. }, wheel_only: true };
-    let mut c = controller(Fake { areas: vec![chat.clone()], ..Default::default() }, "");
+    let chat = ScrollArea {
+        id: ScrollAreaId(3),
+        frame: Rect {
+            x: 300.,
+            y: 0.,
+            w: 700.,
+            h: 800.,
+        },
+        wheel_only: true,
+    };
+    let mut c = controller(
+        Fake {
+            areas: vec![chat.clone()],
+            ..Default::default()
+        },
+        "",
+    );
     c.command(Command::Scroll);
-    assert_eq!(log(&c), [Rec::Outline(chat.frame), Rec::Start], "typing must still reach the compose field");
+    assert_eq!(
+        log(&c),
+        [Rec::Outline(chat.frame), Rec::Start],
+        "typing must still reach the compose field"
+    );
     c.on_event(ch('k'));
     assert_eq!(log(&c)[2], Rec::Scroll(ScrollAreaId(3), 0., -40.));
 }
@@ -350,7 +512,10 @@ fn idle_timer_from_an_earlier_mode_does_not_close_the_next_one() {
     c.on_event(CaptureEvent::MouseDown);
     c.command(Command::Hint);
     c.on_idle(old);
-    assert!(c.hint_idle_generation().is_some(), "the second hint mode must survive the first mode's timer");
+    assert!(
+        c.hint_idle_generation().is_some(),
+        "the second hint mode must survive the first mode's timer"
+    );
 }
 
 #[test]
@@ -368,16 +533,40 @@ fn shifted_letters_reach_the_search_query() {
     let mut c = controller(Fake::with_buttons(0), "");
     c.command(Command::Scroll);
     c.on_event(ch('/'));
-    c.on_event(CaptureEvent::Key(Key::Char { c: 'd', shift: true }));
+    c.on_event(CaptureEvent::Key(Key::Char {
+        c: 'd',
+        shift: true,
+    }));
     c.on_event(ch('o'));
     // "Do" is case-sensitive (smartcase): Downloads and Documents, not "down".
-    assert_eq!(log(&c).last(), Some(&Rec::Search("/Do".into(), 2, Some(Rect { x: 0., y: 0., w: 100., h: 20. }))));
+    assert_eq!(
+        log(&c).last(),
+        Some(&Rec::Search(
+            "/Do".into(),
+            2,
+            Some(Rect {
+                x: 0.,
+                y: 0.,
+                w: 100.,
+                h: 20.
+            })
+        ))
+    );
 }
 
 #[test]
 fn tab_to_another_pane_drops_the_search() {
     let mut fake = Fake::with_buttons(0);
-    fake.areas.push(ScrollArea { id: ScrollAreaId(8), frame: Rect { x: 800., y: 0., w: 200., h: 600. }, wheel_only: false });
+    fake.areas.push(ScrollArea {
+        id: ScrollAreaId(8),
+        frame: Rect {
+            x: 800.,
+            y: 0.,
+            w: 200.,
+            h: 600.,
+        },
+        wheel_only: false,
+    });
     let mut c = controller(fake, "");
     c.command(Command::Scroll);
     for k in ['/', 'd'] {
@@ -387,7 +576,12 @@ fn tab_to_another_pane_drops_the_search() {
     c.on_event(CaptureEvent::Key(Key::Tab));
     let before = log(&c).len();
     c.on_event(ch('n'));
-    assert!(!log(&c)[before..].iter().any(|r| matches!(r, Rec::Reveal(_))), "n must not jump in the pane we left");
+    assert!(
+        !log(&c)[before..]
+            .iter()
+            .any(|r| matches!(r, Rec::Reveal(_))),
+        "n must not jump in the pane we left"
+    );
 }
 
 #[test]

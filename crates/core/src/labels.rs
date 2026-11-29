@@ -26,11 +26,17 @@ pub fn generate_labels(alphabet: &[char], n: usize) -> Vec<String> {
 pub fn assign_labels(elements: &[Element], alphabet: &[char]) -> Vec<(String, ElementId)> {
     let mut order: Vec<&Element> = elements.iter().collect();
     order.sort_by(|a, b| {
-        b.frame.area().total_cmp(&a.frame.area())
+        b.frame
+            .area()
+            .total_cmp(&a.frame.area())
             .then(a.frame.y.total_cmp(&b.frame.y))
             .then(a.frame.x.total_cmp(&b.frame.x))
     });
-    generate_labels(alphabet, order.len()).into_iter().zip(order).map(|(l, e)| (l, e.id)).collect()
+    generate_labels(alphabet, order.len())
+        .into_iter()
+        .zip(order)
+        .map(|(l, e)| (l, e.id))
+        .collect()
 }
 
 #[cfg(test)]
@@ -39,7 +45,17 @@ mod tests {
     use crate::{Element, ElementId, Rect, Role};
 
     fn el(id: u64, x: f64, y: f64, side: f64) -> Element {
-        Element { id: ElementId(id), role: Role::Button, frame: Rect { x, y, w: side, h: side }, pressable: true }
+        Element {
+            id: ElementId(id),
+            role: Role::Button,
+            frame: Rect {
+                x,
+                y,
+                w: side,
+                h: side,
+            },
+            pressable: true,
+        }
     }
 
     #[test]
@@ -80,9 +96,21 @@ mod tests {
 
     #[test]
     fn bigger_element_gets_shorter_label() {
-        let els = vec![el(1, 0., 0., 10.), el(2, 0., 20., 10.), el(3, 0., 40., 10.), el(4, 0., 60., 50.)];
+        let els = vec![
+            el(1, 0., 0., 10.),
+            el(2, 0., 20., 10.),
+            el(3, 0., 40., 10.),
+            el(4, 0., 60., 50.),
+        ];
         let assigned = assign_labels(&els, &['a', 's', 'd']);
-        let label_of = |id| assigned.iter().find(|(_, e)| *e == ElementId(id)).unwrap().0.clone();
+        let label_of = |id| {
+            assigned
+                .iter()
+                .find(|(_, e)| *e == ElementId(id))
+                .unwrap()
+                .0
+                .clone()
+        };
         assert_eq!(label_of(4).len(), 1);
         assert_eq!(assigned.len(), 4);
     }

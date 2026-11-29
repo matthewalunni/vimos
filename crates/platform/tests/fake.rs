@@ -1,6 +1,9 @@
 use std::cell::RefCell;
-use vimos_core::{Action, Arrow, Edge, SearchItem, Element, ElementId, HintMode, HintOutcome, Key, Prefer, Rect, Role, ScrollArea, ScrollAreaId};
 use std::sync::{Arc, Mutex};
+use vimos_core::{
+    Action, Arrow, Edge, Element, ElementId, HintMode, HintOutcome, Key, Prefer, Rect, Role,
+    ScrollArea, ScrollAreaId, SearchItem,
+};
 use vimos_platform::{CaptureEvent, KeyCapture, Overlay, Platform, Result, WindowInfo};
 
 struct NoOverlay;
@@ -16,7 +19,10 @@ impl Overlay for NoOverlay {
 struct ScriptedCapture;
 impl KeyCapture for ScriptedCapture {
     fn start(&self, mut on_event: Box<dyn FnMut(CaptureEvent) + Send>) -> Result<()> {
-        on_event(CaptureEvent::Key(Key::Char { c: 'j', shift: false }));
+        on_event(CaptureEvent::Key(Key::Char {
+            c: 'j',
+            shift: false,
+        }));
         on_event(CaptureEvent::TapDisabled);
         Ok(())
     }
@@ -28,20 +34,52 @@ struct FakePlatform {
     performed: RefCell<Vec<(ElementId, Action, Prefer)>>,
 }
 
-const WINDOW: Rect = Rect { x: 0.0, y: 0.0, w: 800.0, h: 600.0 };
+const WINDOW: Rect = Rect {
+    x: 0.0,
+    y: 0.0,
+    w: 800.0,
+    h: 600.0,
+};
 
 impl Platform for FakePlatform {
     fn focused_window(&self) -> Result<WindowInfo> {
-        Ok(WindowInfo { app_id: "com.tinyspeck.slackmacgap".into(), frame: WINDOW })
+        Ok(WindowInfo {
+            app_id: "com.tinyspeck.slackmacgap".into(),
+            frame: WINDOW,
+        })
     }
     fn actionable_elements(&self, _: &WindowInfo) -> Result<Vec<Element>> {
         Ok(vec![
-            Element { id: ElementId(10), role: Role::Button, frame: Rect { x: 0., y: 0., w: 100., h: 40. }, pressable: true },
-            Element { id: ElementId(11), role: Role::Link, frame: Rect { x: 0., y: 50., w: 50., h: 20. }, pressable: true },
+            Element {
+                id: ElementId(10),
+                role: Role::Button,
+                frame: Rect {
+                    x: 0.,
+                    y: 0.,
+                    w: 100.,
+                    h: 40.,
+                },
+                pressable: true,
+            },
+            Element {
+                id: ElementId(11),
+                role: Role::Link,
+                frame: Rect {
+                    x: 0.,
+                    y: 50.,
+                    w: 50.,
+                    h: 20.,
+                },
+                pressable: true,
+            },
         ])
     }
     fn scroll_areas(&self, _: &WindowInfo) -> Result<Vec<ScrollArea>> {
-        Ok(vec![ScrollArea { id: ScrollAreaId(1), frame: WINDOW, wheel_only: false }])
+        Ok(vec![ScrollArea {
+            id: ScrollAreaId(1),
+            frame: WINDOW,
+            wheel_only: false,
+        }])
     }
     fn focused_scroll_area(&self, _: &WindowInfo) -> Option<ScrollAreaId> {
         None
@@ -86,10 +124,20 @@ fn hint_mode_drives_a_backend_through_the_trait() {
     let window = platform.focused_window().unwrap();
     let elements = platform.actionable_elements(&window).unwrap();
     let (mut mode, _) = HintMode::new(&elements, &['a', 's', 'd']);
-    let HintOutcome::Act { id, action } = mode.on_key(Key::Char { c: 'a', shift: false }) else { panic!("expected Act") };
+    let HintOutcome::Act { id, action } = mode.on_key(Key::Char {
+        c: 'a',
+        shift: false,
+    }) else {
+        panic!("expected Act")
+    };
     let element = elements.iter().find(|e| e.id == id).unwrap();
-    platform.perform(&window, element, action, Prefer::Click).unwrap();
-    assert_eq!(*fake.performed.borrow(), vec![(ElementId(10), Action::Activate, Prefer::Click)]);
+    platform
+        .perform(&window, element, action, Prefer::Click)
+        .unwrap();
+    assert_eq!(
+        *fake.performed.borrow(),
+        vec![(ElementId(10), Action::Activate, Prefer::Click)]
+    );
 }
 
 #[test]
@@ -97,8 +145,23 @@ fn capture_reports_interruptions_as_well_as_keys() {
     let fake = FakePlatform::default();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink = seen.clone();
-    fake.key_capture().start(Box::new(move |e| sink.lock().unwrap().push(e))).unwrap();
+    fake.key_capture()
+        .start(Box::new(move |e| sink.lock().unwrap().push(e)))
+        .unwrap();
     let seen = seen.lock().unwrap();
-    assert_eq!(*seen, vec![CaptureEvent::Key(Key::Char { c: 'j', shift: false }), CaptureEvent::TapDisabled]);
-    assert!(seen.iter().filter(|e| e.ends_mode()).eq([&CaptureEvent::TapDisabled]));
+    assert_eq!(
+        *seen,
+        vec![
+            CaptureEvent::Key(Key::Char {
+                c: 'j',
+                shift: false
+            }),
+            CaptureEvent::TapDisabled
+        ]
+    );
+    assert!(
+        seen.iter()
+            .filter(|e| e.ends_mode())
+            .eq([&CaptureEvent::TapDisabled])
+    );
 }

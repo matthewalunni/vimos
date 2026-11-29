@@ -23,7 +23,10 @@ pub fn uncover_sidebars(frames: &[Rect]) -> Vec<Rect> {
         .map(|a| {
             let (mut left, mut right) = (a.x, a.x + a.w);
             for b in frames {
-                let inside = b.x >= a.x - SLACK && b.x + b.w <= a.x + a.w + SLACK && b.y >= a.y - SLACK && b.y + b.h <= a.y + a.h + SLACK;
+                let inside = b.x >= a.x - SLACK
+                    && b.x + b.w <= a.x + a.w + SLACK
+                    && b.y >= a.y - SLACK
+                    && b.y + b.h <= a.y + a.h + SLACK;
                 if b == a || !inside || b.h < a.h * 0.8 || b.w > a.w * 0.6 {
                     continue;
                 }
@@ -33,7 +36,11 @@ pub fn uncover_sidebars(frames: &[Rect]) -> Vec<Rect> {
                     right = right.min(b.x);
                 }
             }
-            Rect { x: left, w: (right - left).max(0.0), ..*a }
+            Rect {
+                x: left,
+                w: (right - left).max(0.0),
+                ..*a
+            }
         })
         .collect()
 }
@@ -59,16 +66,33 @@ pub enum Arrow {
 #[derive(Debug, PartialEq)]
 pub enum ScrollOutcome {
     /// Send an arrow key to the app (moves a list selection one row, or scrolls a line).
-    Arrow { area: ScrollAreaId, arrow: Arrow },
+    Arrow {
+        area: ScrollAreaId,
+        arrow: Arrow,
+    },
     /// `/`: start an nvim-like search in `area`.
-    StartSearch { area: ScrollAreaId },
+    StartSearch {
+        area: ScrollAreaId,
+    },
     /// Several large panes: show these labels and wait for one to be typed.
-    Picking { labels: Vec<(String, ScrollAreaId)>, typed: String },
+    Picking {
+        labels: Vec<(String, ScrollAreaId)>,
+        typed: String,
+    },
     /// Outline `area`; it's the one that will scroll.
-    Active { area: ScrollAreaId },
+    Active {
+        area: ScrollAreaId,
+    },
     /// Positive `dy` scrolls down, positive `dx` scrolls right.
-    Scroll { area: ScrollAreaId, dx: f64, dy: f64 },
-    ScrollTo { area: ScrollAreaId, edge: Edge },
+    Scroll {
+        area: ScrollAreaId,
+        dx: f64,
+        dy: f64,
+    },
+    ScrollTo {
+        area: ScrollAreaId,
+        edge: Edge,
+    },
     Exit,
 }
 
@@ -80,38 +104,79 @@ pub struct ScrollMode {
 }
 
 enum State {
-    Picking { labels: Vec<(String, ScrollAreaId)>, typed: String },
-    Active { index: usize, pending_g: bool },
+    Picking {
+        labels: Vec<(String, ScrollAreaId)>,
+        typed: String,
+    },
+    Active {
+        index: usize,
+        pending_g: bool,
+    },
     Done,
 }
 
 impl ScrollMode {
     /// Picks the area to scroll: `focused` if given, else the only area at least half the
     /// size of the largest, else asks to pick among those big ones.
-    pub fn new(areas: Vec<ScrollArea>, focused: Option<ScrollAreaId>, alphabet: &[char]) -> (ScrollMode, ScrollOutcome) {
+    pub fn new(
+        areas: Vec<ScrollArea>,
+        focused: Option<ScrollAreaId>,
+        alphabet: &[char],
+    ) -> (ScrollMode, ScrollOutcome) {
         let largest = areas.iter().map(|a| a.frame.area()).fold(0.0, f64::max);
         let state = if areas.is_empty() {
             State::Done
         } else if let Some(index) = focused.and_then(|f| areas.iter().position(|a| a.id == f)) {
-            State::Active { index, pending_g: false }
+            State::Active {
+                index,
+                pending_g: false,
+            }
         } else {
-            let big: Vec<ScrollAreaId> = areas.iter().filter(|a| a.frame.area() >= largest * 0.5).map(|a| a.id).collect();
+            let big: Vec<ScrollAreaId> = areas
+                .iter()
+                .filter(|a| a.frame.area() >= largest * 0.5)
+                .map(|a| a.id)
+                .collect();
             if big.len() == 1 {
-                State::Active { index: areas.iter().position(|a| a.id == big[0]).unwrap(), pending_g: false }
+                State::Active {
+                    index: areas.iter().position(|a| a.id == big[0]).unwrap(),
+                    pending_g: false,
+                }
             } else {
-                let labels = generate_labels(alphabet, big.len()).into_iter().zip(big).collect();
-                State::Picking { labels, typed: String::new() }
+                let labels = generate_labels(alphabet, big.len())
+                    .into_iter()
+                    .zip(big)
+                    .collect();
+                State::Picking {
+                    labels,
+                    typed: String::new(),
+                }
             }
         };
-        let mode = ScrollMode { areas, state, line: DEFAULT_LINE };
+        let mode = ScrollMode {
+            areas,
+            state,
+            line: DEFAULT_LINE,
+        };
         let outcome = mode.current();
         (mode, outcome)
     }
 
     /// The fallback for an app with no scroll areas: scrolls the whole `window` frame.
     pub fn window(window: Rect) -> (ScrollMode, ScrollOutcome) {
-        let areas = vec![ScrollArea { id: WINDOW_AREA, frame: window, wheel_only: true }];
-        let mode = ScrollMode { areas, state: State::Active { index: 0, pending_g: false }, line: DEFAULT_LINE };
+        let areas = vec![ScrollArea {
+            id: WINDOW_AREA,
+            frame: window,
+            wheel_only: true,
+        }];
+        let mode = ScrollMode {
+            areas,
+            state: State::Active {
+                index: 0,
+                pending_g: false,
+            },
+            line: DEFAULT_LINE,
+        };
         let outcome = mode.current();
         (mode, outcome)
     }
@@ -139,7 +204,10 @@ impl ScrollMode {
                     let candidate = format!("{typed}{}", c.to_ascii_lowercase());
                     if let Some((_, id)) = labels.iter().find(|(l, _)| *l == candidate) {
                         let index = self.areas.iter().position(|a| a.id == *id).unwrap();
-                        self.state = State::Active { index, pending_g: false };
+                        self.state = State::Active {
+                            index,
+                            pending_g: false,
+                        };
                     } else if labels.iter().any(|(l, _)| l.starts_with(&candidate)) {
                         *typed = candidate;
                     }
@@ -171,9 +239,19 @@ impl ScrollMode {
                         *index = (*index + 1) % self.areas.len();
                         self.current()
                     }
-                    Key::Char { c: 'G', .. } | Key::Char { c: 'g', shift: true } => ScrollOutcome::ScrollTo { area: id, edge: Edge::Bottom },
+                    Key::Char { c: 'G', .. }
+                    | Key::Char {
+                        c: 'g',
+                        shift: true,
+                    } => ScrollOutcome::ScrollTo {
+                        area: id,
+                        edge: Edge::Bottom,
+                    },
                     Key::Char { c, .. } => match c {
-                        'g' if was_g => ScrollOutcome::ScrollTo { area: id, edge: Edge::Top },
+                        'g' if was_g => ScrollOutcome::ScrollTo {
+                            area: id,
+                            edge: Edge::Top,
+                        },
                         'g' => {
                             *pending_g = true;
                             ScrollOutcome::Active { area: id }
@@ -203,8 +281,13 @@ impl ScrollMode {
     fn current(&self) -> ScrollOutcome {
         match &self.state {
             State::Done => ScrollOutcome::Exit,
-            State::Picking { labels, typed } => ScrollOutcome::Picking { labels: labels.clone(), typed: typed.clone() },
-            State::Active { index, .. } => ScrollOutcome::Active { area: self.areas[*index].id },
+            State::Picking { labels, typed } => ScrollOutcome::Picking {
+                labels: labels.clone(),
+                typed: typed.clone(),
+            },
+            State::Active { index, .. } => ScrollOutcome::Active {
+                area: self.areas[*index].id,
+            },
         }
     }
 }
@@ -216,14 +299,28 @@ mod tests {
 
     const ABC: [char; 3] = ['a', 's', 'd'];
     fn area(id: u64, w: f64, h: f64) -> ScrollArea {
-        ScrollArea { id: ScrollAreaId(id), frame: Rect { x: id as f64 * 1000., y: 0., w, h }, wheel_only: false }
+        ScrollArea {
+            id: ScrollAreaId(id),
+            frame: Rect {
+                x: id as f64 * 1000.,
+                y: 0.,
+                w,
+                h,
+            },
+            wheel_only: false,
+        }
     }
     fn ch(c: char) -> Key {
         Key::Char { c, shift: false }
     }
     fn active_on(id: u64) -> ScrollMode {
         let (m, o) = ScrollMode::new(vec![area(id, 800., 600.)], None, &ABC);
-        assert_eq!(o, ScrollOutcome::Active { area: ScrollAreaId(id) });
+        assert_eq!(
+            o,
+            ScrollOutcome::Active {
+                area: ScrollAreaId(id)
+            }
+        );
         m
     }
 
@@ -235,28 +332,75 @@ mod tests {
 
     #[test]
     fn window_fallback_scrolls_with_the_wheel() {
-        let frame = Rect { x: 0., y: 0., w: 1000., h: 800. };
+        let frame = Rect {
+            x: 0.,
+            y: 0.,
+            w: 1000.,
+            h: 800.,
+        };
         let (mut m, o) = ScrollMode::window(frame);
         assert_eq!(o, ScrollOutcome::Active { area: WINDOW_AREA });
-        let scroll = |dx, dy| ScrollOutcome::Scroll { area: WINDOW_AREA, dx, dy };
+        let scroll = |dx, dy| ScrollOutcome::Scroll {
+            area: WINDOW_AREA,
+            dx,
+            dy,
+        };
         assert_eq!(m.on_key(ch('j')), scroll(0., DEFAULT_LINE));
         assert_eq!(m.on_key(ch('k')), scroll(0., -DEFAULT_LINE));
         assert_eq!(m.on_key(ch('h')), scroll(-DEFAULT_LINE, 0.));
         assert_eq!(m.on_key(ch('l')), scroll(DEFAULT_LINE, 0.));
         assert_eq!(m.on_key(ch('d')), scroll(0., 400.));
-        assert_eq!(m.on_key(ch('/')), ScrollOutcome::Active { area: WINDOW_AREA }, "nothing to search");
-        assert_eq!(m.on_key(Key::Char { c: 'G', shift: true }), ScrollOutcome::ScrollTo { area: WINDOW_AREA, edge: Edge::Bottom });
-        assert_eq!(m.on_key(Key::Tab), ScrollOutcome::Active { area: WINDOW_AREA });
+        assert_eq!(
+            m.on_key(ch('/')),
+            ScrollOutcome::Active { area: WINDOW_AREA },
+            "nothing to search"
+        );
+        assert_eq!(
+            m.on_key(Key::Char {
+                c: 'G',
+                shift: true
+            }),
+            ScrollOutcome::ScrollTo {
+                area: WINDOW_AREA,
+                edge: Edge::Bottom
+            }
+        );
+        assert_eq!(
+            m.on_key(Key::Tab),
+            ScrollOutcome::Active { area: WINDOW_AREA }
+        );
     }
 
     #[test]
     fn wheel_only_pane_scrolls_j_with_the_wheel_and_others_still_arrow() {
-        let chat = ScrollArea { wheel_only: true, ..area(2, 600., 800.) };
-        let (mut m, _) = ScrollMode::new(vec![area(1, 800., 900.), chat], Some(ScrollAreaId(1)), &ABC);
-        assert_eq!(m.on_key(ch('j')), ScrollOutcome::Arrow { area: ScrollAreaId(1), arrow: Arrow::Down });
+        let chat = ScrollArea {
+            wheel_only: true,
+            ..area(2, 600., 800.)
+        };
+        let (mut m, _) =
+            ScrollMode::new(vec![area(1, 800., 900.), chat], Some(ScrollAreaId(1)), &ABC);
+        assert_eq!(
+            m.on_key(ch('j')),
+            ScrollOutcome::Arrow {
+                area: ScrollAreaId(1),
+                arrow: Arrow::Down
+            }
+        );
         m.on_key(Key::Tab);
-        assert_eq!(m.on_key(ch('j')), ScrollOutcome::Scroll { area: ScrollAreaId(2), dx: 0., dy: DEFAULT_LINE });
-        assert_eq!(m.on_key(ch('/')), ScrollOutcome::Active { area: ScrollAreaId(2) });
+        assert_eq!(
+            m.on_key(ch('j')),
+            ScrollOutcome::Scroll {
+                area: ScrollAreaId(2),
+                dx: 0.,
+                dy: DEFAULT_LINE
+            }
+        );
+        assert_eq!(
+            m.on_key(ch('/')),
+            ScrollOutcome::Active {
+                area: ScrollAreaId(2)
+            }
+        );
     }
 
     fn r(x: f64, y: f64, w: f64, h: f64) -> Rect {
@@ -269,7 +413,10 @@ mod tests {
         // it on the left, a little inset.
         let window_wide = r(2932., 1480., 948., 1029.);
         let sidebar = r(2940., 1488., 320., 1013.);
-        assert_eq!(uncover_sidebars(&[sidebar, window_wide]), vec![sidebar, r(3260., 1480., 620., 1029.)]);
+        assert_eq!(
+            uncover_sidebars(&[sidebar, window_wide]),
+            vec![sidebar, r(3260., 1480., 620., 1029.)]
+        );
     }
 
     #[test]
@@ -290,13 +437,27 @@ mod tests {
     #[test]
     fn single_large_area_is_active_immediately() {
         let (_, o) = ScrollMode::new(vec![area(1, 800., 600.), area(2, 100., 100.)], None, &ABC);
-        assert_eq!(o, ScrollOutcome::Active { area: ScrollAreaId(1) });
+        assert_eq!(
+            o,
+            ScrollOutcome::Active {
+                area: ScrollAreaId(1)
+            }
+        );
     }
 
     #[test]
     fn focused_area_wins() {
-        let (_, o) = ScrollMode::new(vec![area(1, 800., 600.), area(2, 100., 100.)], Some(ScrollAreaId(2)), &ABC);
-        assert_eq!(o, ScrollOutcome::Active { area: ScrollAreaId(2) });
+        let (_, o) = ScrollMode::new(
+            vec![area(1, 800., 600.), area(2, 100., 100.)],
+            Some(ScrollAreaId(2)),
+            &ABC,
+        );
+        assert_eq!(
+            o,
+            ScrollOutcome::Active {
+                area: ScrollAreaId(2)
+            }
+        );
     }
 
     #[test]
@@ -304,23 +465,36 @@ mod tests {
         let sidebar = area(1, 300., 800.);
         let messages = area(2, 600., 800.);
         let (mut m, o) = ScrollMode::new(vec![sidebar, messages], None, &ABC);
-        let ScrollOutcome::Picking { labels, typed } = o else { panic!("expected Picking, got {o:?}") };
+        let ScrollOutcome::Picking { labels, typed } = o else {
+            panic!("expected Picking, got {o:?}")
+        };
         assert_eq!(labels.len(), 2);
         assert_eq!(typed, "");
-        let (label, id) = labels.iter().find(|(_, id)| *id == ScrollAreaId(2)).unwrap().clone();
-        assert_eq!(m.on_key(ch(label.chars().next().unwrap())), ScrollOutcome::Active { area: id });
+        let (label, id) = labels
+            .iter()
+            .find(|(_, id)| *id == ScrollAreaId(2))
+            .unwrap()
+            .clone();
+        assert_eq!(
+            m.on_key(ch(label.chars().next().unwrap())),
+            ScrollOutcome::Active { area: id }
+        );
     }
 
     #[test]
     fn esc_while_picking_exits() {
-        let (mut m, _) = ScrollMode::new(vec![area(1, 300., 800.), area(2, 600., 800.)], None, &ABC);
+        let (mut m, _) =
+            ScrollMode::new(vec![area(1, 300., 800.), area(2, 600., 800.)], None, &ABC);
         assert_eq!(m.on_key(Key::Esc), ScrollOutcome::Exit);
     }
 
     #[test]
     fn j_k_h_l_send_arrows() {
         let mut m = active_on(1);
-        let arrow = |arrow| ScrollOutcome::Arrow { area: ScrollAreaId(1), arrow };
+        let arrow = |arrow| ScrollOutcome::Arrow {
+            area: ScrollAreaId(1),
+            arrow,
+        };
         assert_eq!(m.on_key(ch('j')), arrow(Arrow::Down));
         assert_eq!(m.on_key(ch('k')), arrow(Arrow::Up));
         assert_eq!(m.on_key(ch('h')), arrow(Arrow::Left));
@@ -330,39 +504,112 @@ mod tests {
     #[test]
     fn slash_starts_search() {
         let mut m = active_on(1);
-        assert_eq!(m.on_key(ch('/')), ScrollOutcome::StartSearch { area: ScrollAreaId(1) });
-        assert_eq!(m.on_key(ch('n')), ScrollOutcome::Active { area: ScrollAreaId(1) });
+        assert_eq!(
+            m.on_key(ch('/')),
+            ScrollOutcome::StartSearch {
+                area: ScrollAreaId(1)
+            }
+        );
+        assert_eq!(
+            m.on_key(ch('n')),
+            ScrollOutcome::Active {
+                area: ScrollAreaId(1)
+            }
+        );
     }
 
     #[test]
     fn d_scrolls_half_frame() {
         let mut m = active_on(1);
-        assert_eq!(m.on_key(ch('d')), ScrollOutcome::Scroll { area: ScrollAreaId(1), dx: 0., dy: 300. });
-        assert_eq!(m.on_key(ch('u')), ScrollOutcome::Scroll { area: ScrollAreaId(1), dx: 0., dy: -300. });
+        assert_eq!(
+            m.on_key(ch('d')),
+            ScrollOutcome::Scroll {
+                area: ScrollAreaId(1),
+                dx: 0.,
+                dy: 300.
+            }
+        );
+        assert_eq!(
+            m.on_key(ch('u')),
+            ScrollOutcome::Scroll {
+                area: ScrollAreaId(1),
+                dx: 0.,
+                dy: -300.
+            }
+        );
     }
 
     #[test]
     fn gg_goes_top_and_shift_g_bottom() {
         let mut m = active_on(1);
-        assert_eq!(m.on_key(ch('g')), ScrollOutcome::Active { area: ScrollAreaId(1) });
-        assert_eq!(m.on_key(ch('g')), ScrollOutcome::ScrollTo { area: ScrollAreaId(1), edge: Edge::Top });
-        assert_eq!(m.on_key(Key::Char { c: 'G', shift: true }), ScrollOutcome::ScrollTo { area: ScrollAreaId(1), edge: Edge::Bottom });
+        assert_eq!(
+            m.on_key(ch('g')),
+            ScrollOutcome::Active {
+                area: ScrollAreaId(1)
+            }
+        );
+        assert_eq!(
+            m.on_key(ch('g')),
+            ScrollOutcome::ScrollTo {
+                area: ScrollAreaId(1),
+                edge: Edge::Top
+            }
+        );
+        assert_eq!(
+            m.on_key(Key::Char {
+                c: 'G',
+                shift: true
+            }),
+            ScrollOutcome::ScrollTo {
+                area: ScrollAreaId(1),
+                edge: Edge::Bottom
+            }
+        );
     }
 
     #[test]
     fn g_then_other_key_resets_pending() {
         let mut m = active_on(1);
         m.on_key(ch('g'));
-        assert_eq!(m.on_key(ch('d')), ScrollOutcome::Scroll { area: ScrollAreaId(1), dx: 0., dy: 300. });
-        assert_eq!(m.on_key(ch('g')), ScrollOutcome::Active { area: ScrollAreaId(1) });
-        assert_eq!(m.on_key(ch('g')), ScrollOutcome::ScrollTo { area: ScrollAreaId(1), edge: Edge::Top });
+        assert_eq!(
+            m.on_key(ch('d')),
+            ScrollOutcome::Scroll {
+                area: ScrollAreaId(1),
+                dx: 0.,
+                dy: 300.
+            }
+        );
+        assert_eq!(
+            m.on_key(ch('g')),
+            ScrollOutcome::Active {
+                area: ScrollAreaId(1)
+            }
+        );
+        assert_eq!(
+            m.on_key(ch('g')),
+            ScrollOutcome::ScrollTo {
+                area: ScrollAreaId(1),
+                edge: Edge::Top
+            }
+        );
     }
 
     #[test]
     fn tab_cycles_areas() {
-        let (mut m, _) = ScrollMode::new(vec![area(1, 800., 600.), area(2, 100., 100.)], None, &ABC);
-        assert_eq!(m.on_key(Key::Tab), ScrollOutcome::Active { area: ScrollAreaId(2) });
-        assert_eq!(m.on_key(Key::Tab), ScrollOutcome::Active { area: ScrollAreaId(1) });
+        let (mut m, _) =
+            ScrollMode::new(vec![area(1, 800., 600.), area(2, 100., 100.)], None, &ABC);
+        assert_eq!(
+            m.on_key(Key::Tab),
+            ScrollOutcome::Active {
+                area: ScrollAreaId(2)
+            }
+        );
+        assert_eq!(
+            m.on_key(Key::Tab),
+            ScrollOutcome::Active {
+                area: ScrollAreaId(1)
+            }
+        );
     }
 
     #[test]
@@ -374,7 +621,17 @@ mod tests {
     #[test]
     fn other_keys_are_ignored() {
         let mut m = active_on(1);
-        assert_eq!(m.on_key(ch('z')), ScrollOutcome::Active { area: ScrollAreaId(1) });
-        assert_eq!(m.on_key(Key::Backspace), ScrollOutcome::Active { area: ScrollAreaId(1) });
+        assert_eq!(
+            m.on_key(ch('z')),
+            ScrollOutcome::Active {
+                area: ScrollAreaId(1)
+            }
+        );
+        assert_eq!(
+            m.on_key(Key::Backspace),
+            ScrollOutcome::Active {
+                area: ScrollAreaId(1)
+            }
+        );
     }
 }

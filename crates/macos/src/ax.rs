@@ -28,7 +28,10 @@ mod tests {
     fn empty_visible_rows_fall_back_to_all_children() {
         assert_eq!(pick_children(Some(vec![]), Some(9), vec![1, 2]), vec![1, 2]);
         assert_eq!(pick_children(None, Some(9), vec![1, 2]), vec![1, 2]);
-        assert_eq!(pick_children(Some(vec![5]), Some(9), vec![1, 2]), vec![5, 9]);
+        assert_eq!(
+            pick_children(Some(vec![5]), Some(9), vec![1, 2]),
+            vec![5, 9]
+        );
         assert_eq!(pick_children(Some(vec![5]), None, vec![1, 2]), vec![5]);
     }
 }
@@ -59,7 +62,8 @@ pub fn set_global_timeout(seconds: f32) {
 pub fn prompt_for_trust() -> bool {
     use core_foundation::dictionary::CFDictionary;
     let key = unsafe { CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt) };
-    let options = CFDictionary::from_CFType_pairs(&[(key.as_CFType(), CFBoolean::true_value().as_CFType())]);
+    let options =
+        CFDictionary::from_CFType_pairs(&[(key.as_CFType(), CFBoolean::true_value().as_CFType())]);
     unsafe { AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef()) }
 }
 
@@ -86,7 +90,11 @@ pub fn attr(e: &CFType, name: &str) -> Option<CFType> {
 
 pub fn set_bool(e: &CFType, name: &str, value: bool) -> i32 {
     let n = CFString::new(name);
-    let b = if value { CFBoolean::true_value() } else { CFBoolean::false_value() };
+    let b = if value {
+        CFBoolean::true_value()
+    } else {
+        CFBoolean::false_value()
+    };
     unsafe { AXUIElementSetAttributeValue(el(e), n.as_concrete_TypeRef(), b.as_CFTypeRef()) }
 }
 
@@ -97,14 +105,19 @@ pub fn perform(e: &CFType, action: &str) -> bool {
 
 fn attrs(e: &CFType, names: &CFArray<CFString>) -> Vec<Option<CFType>> {
     let mut out: CFArrayRef = std::ptr::null();
-    let err = unsafe { AXUIElementCopyMultipleAttributeValues(el(e), names.as_concrete_TypeRef(), 0, &mut out) };
+    let err = unsafe {
+        AXUIElementCopyMultipleAttributeValues(el(e), names.as_concrete_TypeRef(), 0, &mut out)
+    };
     if err != kAXErrorSuccess || out.is_null() {
         return vec![None; names.len() as usize];
     }
     let arr: CFArray<CFType> = unsafe { CFArray::wrap_under_create_rule(out) };
     arr.iter()
         .map(|v| {
-            let is_err = unsafe { v.type_of() == AXValueGetTypeID() && AXValueGetType(v.as_CFTypeRef() as AXValueRef) == kAXValueTypeAXError };
+            let is_err = unsafe {
+                v.type_of() == AXValueGetTypeID()
+                    && AXValueGetType(v.as_CFTypeRef() as AXValueRef) == kAXValueTypeAXError
+            };
             (!is_err).then(|| v.clone())
         })
         .collect()
@@ -112,14 +125,25 @@ fn attrs(e: &CFType, names: &CFArray<CFString>) -> Vec<Option<CFType>> {
 
 fn ax_value<T: Default>(v: &CFType, ty: u32) -> Option<T> {
     let mut out = T::default();
-    let ok = unsafe { AXValueGetValue(v.as_CFTypeRef() as AXValueRef, ty, &mut out as *mut T as *mut c_void) };
+    let ok = unsafe {
+        AXValueGetValue(
+            v.as_CFTypeRef() as AXValueRef,
+            ty,
+            &mut out as *mut T as *mut c_void,
+        )
+    };
     ok.then_some(out)
 }
 
 fn rect_from(pos: Option<&CFType>, size: Option<&CFType>) -> Option<Rect> {
     let p = ax_value::<Pt>(pos?, kAXValueTypeCGPoint)?;
     let s = ax_value::<Sz>(size?, kAXValueTypeCGSize)?;
-    Some(Rect { x: p.x, y: p.y, w: s.w, h: s.h })
+    Some(Rect {
+        x: p.x,
+        y: p.y,
+        w: s.w,
+        h: s.h,
+    })
 }
 
 pub fn frame(e: &CFType) -> Option<Rect> {
@@ -137,7 +161,9 @@ fn as_array(v: &CFType) -> Option<CFArray<CFType>> {
 }
 
 fn items(v: &CFType) -> Vec<CFType> {
-    as_array(v).map(|a| a.iter().map(|x| x.clone()).collect()).unwrap_or_default()
+    as_array(v)
+        .map(|a| a.iter().map(|x| x.clone()).collect())
+        .unwrap_or_default()
 }
 
 /// A table's children: its visible rows plus header when it reports any, else everything.
@@ -155,11 +181,14 @@ fn has_press(e: &CFType) -> bool {
 /// True if `e` offers any of `actions`.
 fn has_action(e: &CFType, actions: &[&str]) -> bool {
     let mut names: CFArrayRef = std::ptr::null();
-    if unsafe { AXUIElementCopyActionNames(el(e), &mut names) } != kAXErrorSuccess || names.is_null() {
+    if unsafe { AXUIElementCopyActionNames(el(e), &mut names) } != kAXErrorSuccess
+        || names.is_null()
+    {
         return false;
     }
     let arr: CFArray<CFString> = unsafe { CFArray::wrap_under_create_rule(names) };
-    arr.iter().any(|s| actions.contains(&s.to_string().as_str()))
+    arr.iter()
+        .any(|s| actions.contains(&s.to_string().as_str()))
 }
 
 /// Panes of apps that have no `AXScrollArea` but mark scrollable groups with page-scroll
@@ -169,8 +198,16 @@ fn has_action(e: &CFType, actions: &[&str]) -> bool {
 /// clipped to the window.
 pub fn page_scroll_groups(window: &CFType, window_frame: Rect) -> Vec<(CFType, Rect)> {
     const BUDGET: usize = 400;
-    const LEAVES: [&str; 6] = ["AXStaticText", "AXImage", "AXButton", "AXTextArea", "AXTextField", "AXMenuButton"];
-    let names = CFArray::from_CFTypes(&["AXRole", "AXPosition", "AXSize", "AXChildren"].map(CFString::new));
+    const LEAVES: [&str; 6] = [
+        "AXStaticText",
+        "AXImage",
+        "AXButton",
+        "AXTextArea",
+        "AXTextField",
+        "AXMenuButton",
+    ];
+    let names =
+        CFArray::from_CFTypes(&["AXRole", "AXPosition", "AXSize", "AXChildren"].map(CFString::new));
     let mut out = Vec::new();
     let mut stack = vec![(window.clone(), 0usize)];
     let mut nodes = 0;
@@ -180,11 +217,14 @@ pub fn page_scroll_groups(window: &CFType, window_frame: Rect) -> Vec<(CFType, R
             break;
         }
         let v = attrs(&node, &names);
-        let Some(role) = v[0].as_ref().and_then(string) else { continue };
+        let Some(role) = v[0].as_ref().and_then(string) else {
+            continue;
+        };
         if LEAVES.contains(&role.as_str()) {
             continue;
         }
-        let visible = rect_from(v[1].as_ref(), v[2].as_ref()).and_then(|f| f.intersection(&window_frame));
+        let visible =
+            rect_from(v[1].as_ref(), v[2].as_ref()).and_then(|f| f.intersection(&window_frame));
         if depth > 0 && visible.is_none() {
             continue;
         }
@@ -229,7 +269,9 @@ pub struct Scan {
 /// Walks the window's tree. Children of scroll areas are clipped to the scroll area,
 /// so items scrolled out of view aren't hinted.
 pub fn scan(window: &CFType, window_frame: Rect) -> Scan {
-    let names = CFArray::from_CFTypes(&["AXRole", "AXPosition", "AXSize", "AXChildren", "AXEnabled"].map(CFString::new));
+    let names = CFArray::from_CFTypes(
+        &["AXRole", "AXPosition", "AXSize", "AXChildren", "AXEnabled"].map(CFString::new),
+    );
     let mut out = Scan::default();
     let mut stack = vec![(window.clone(), 0usize, window_frame, false, false)];
     let mut nodes = 0;
@@ -240,10 +282,15 @@ pub fn scan(window: &CFType, window_frame: Rect) -> Scan {
         nodes += 1;
         out.nodes = nodes;
         let v = attrs(&node, &names);
-        let Some(role) = v[0].as_ref().and_then(string) else { continue };
+        let Some(role) = v[0].as_ref().and_then(string) else {
+            continue;
+        };
         *out.roles.entry(role.clone()).or_default() += 1;
         let frame = rect_from(v[1].as_ref(), v[2].as_ref());
-        let enabled = v[4].as_ref().and_then(|b| b.downcast::<CFBoolean>()).is_none_or(bool::from);
+        let enabled = v[4]
+            .as_ref()
+            .and_then(|b| b.downcast::<CFBoolean>())
+            .is_none_or(bool::from);
         let mut child_clip = clip;
         if let Some(f) = frame {
             if depth > 0 && f.intersection(&clip).is_none() {
@@ -257,12 +304,18 @@ pub fn scan(window: &CFType, window_frame: Rect) -> Scan {
             }
             if enabled && depth > 0 {
                 let known = role_from_ax(&role, false);
-                let pressable = known.is_some() || (needs_press_lookup(&role, in_row) && {
-                    out.press_lookups += 1;
-                    has_press(&node)
-                });
+                let pressable = known.is_some()
+                    || (needs_press_lookup(&role, in_row) && {
+                        out.press_lookups += 1;
+                        has_press(&node)
+                    });
                 if let Some(r) = known.or_else(|| role_from_ax(&role, pressable)) {
-                    out.actionable.push(Found { element: node.clone(), role: r, frame: f, pressable });
+                    out.actionable.push(Found {
+                        element: node.clone(),
+                        role: r,
+                        frame: f,
+                        pressable,
+                    });
                 }
             }
         }
@@ -277,7 +330,11 @@ pub fn scan(window: &CFType, window_frame: Rect) -> Scan {
         // column header) can be targets, and asking each row for its frame is the slow part.
         let all = v[3].as_ref().map(items).unwrap_or_default();
         let children = if matches!(role.as_str(), "AXOutline" | "AXTable") {
-            pick_children(attr(&node, "AXVisibleRows").map(|r| items(&r)), attr(&node, "AXHeader"), all)
+            pick_children(
+                attr(&node, "AXVisibleRows").map(|r| items(&r)),
+                attr(&node, "AXHeader"),
+                all,
+            )
         } else {
             all
         };
@@ -301,17 +358,32 @@ pub fn debug_tree(window: &CFType, max_nodes: usize) -> Vec<String> {
         if out.len() >= max_nodes || depth > MAX_DEPTH {
             break;
         }
-        let role = attr(&node, "AXRole").and_then(|r| string(&r)).unwrap_or_default();
-        let sub = attr(&node, "AXSubrole").and_then(|r| string(&r)).unwrap_or_default();
-        let f = frame(&node).map_or("-".into(), |r| format!("({:.0},{:.0}) {:.0}x{:.0}", r.x, r.y, r.w, r.h));
+        let role = attr(&node, "AXRole")
+            .and_then(|r| string(&r))
+            .unwrap_or_default();
+        let sub = attr(&node, "AXSubrole")
+            .and_then(|r| string(&r))
+            .unwrap_or_default();
+        let f = frame(&node).map_or("-".into(), |r| {
+            format!("({:.0},{:.0}) {:.0}x{:.0}", r.x, r.y, r.w, r.h)
+        });
         let mut names: CFArrayRef = std::ptr::null();
-        let actions = if unsafe { AXUIElementCopyActionNames(el(&node), &mut names) } == kAXErrorSuccess && !names.is_null() {
+        let actions = if unsafe { AXUIElementCopyActionNames(el(&node), &mut names) }
+            == kAXErrorSuccess
+            && !names.is_null()
+        {
             let arr: CFArray<CFString> = unsafe { CFArray::wrap_under_create_rule(names) };
-            arr.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(",")
+            arr.iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
         } else {
             String::new()
         };
-        out.push(format!("{}{role} {sub} {f} [{actions}]", "  ".repeat(depth)));
+        out.push(format!(
+            "{}{role} {sub} {f} [{actions}]",
+            "  ".repeat(depth)
+        ));
         if let Some(kids) = attr(&node, "AXChildren") {
             let kids = items(&kids);
             for k in kids.into_iter().rev() {
@@ -324,7 +396,11 @@ pub fn debug_tree(window: &CFType, max_nodes: usize) -> Vec<String> {
 
 /// Text an element shows: its title, string value or description, whichever is set.
 fn own_text(v: &[Option<CFType>]) -> Option<String> {
-    v.iter().flatten().filter_map(string).map(|t| t.trim().to_string()).find(|t| !t.is_empty())
+    v.iter()
+        .flatten()
+        .filter_map(string)
+        .map(|t| t.trim().to_string())
+        .find(|t| !t.is_empty())
 }
 
 /// A table row's name: the first text found under it (its first column), depth-first.
@@ -367,7 +443,18 @@ pub struct Searchable {
 /// capped at `SEARCH_BUDGET`.
 pub fn search_items(area: &CFType) -> Vec<Searchable> {
     let started = std::time::Instant::now();
-    let names = CFArray::from_CFTypes(&["AXRole", "AXTitle", "AXValue", "AXDescription", "AXChildren", "AXPosition", "AXSize"].map(CFString::new));
+    let names = CFArray::from_CFTypes(
+        &[
+            "AXRole",
+            "AXTitle",
+            "AXValue",
+            "AXDescription",
+            "AXChildren",
+            "AXPosition",
+            "AXSize",
+        ]
+        .map(CFString::new),
+    );
     let mut out = Vec::new();
     let mut stack = vec![(area.clone(), 0usize)];
     let mut nodes = 0;
@@ -385,18 +472,33 @@ pub fn search_items(area: &CFType) -> Vec<Searchable> {
         if role == "AXRow" {
             let text = row_text(&node, &names);
             if !text.is_empty() {
-                out.push(Searchable { element: node, text, frame });
+                out.push(Searchable {
+                    element: node,
+                    text,
+                    frame,
+                });
             }
             continue;
         }
         // The pane and its list containers describe themselves ("list view"); they aren't
         // things to find.
-        const CONTAINERS: [&str; 6] = ["AXScrollArea", "AXOutline", "AXTable", "AXList", "AXGroup", "AXSplitGroup"];
+        const CONTAINERS: [&str; 6] = [
+            "AXScrollArea",
+            "AXOutline",
+            "AXTable",
+            "AXList",
+            "AXGroup",
+            "AXSplitGroup",
+        ];
         if depth > 0
             && !CONTAINERS.contains(&role.as_str())
             && let Some(text) = own_text(&v[1..4])
         {
-            out.push(Searchable { element: node.clone(), text, frame });
+            out.push(Searchable {
+                element: node.clone(),
+                text,
+                frame,
+            });
         }
         let all = v[4].as_ref().map(items).unwrap_or_default();
         let kids = if matches!(role.as_str(), "AXOutline" | "AXTable") {
@@ -426,14 +528,20 @@ pub fn count(e: &CFType, name: &str) -> usize {
     let n = CFString::new(name);
     let mut c: core_foundation::base::CFIndex = 0;
     let err = unsafe { AXUIElementGetAttributeValueCount(el(e), n.as_concrete_TypeRef(), &mut c) };
-    if err == kAXErrorSuccess { c.max(0) as usize } else { 0 }
+    if err == kAXErrorSuccess {
+        c.max(0) as usize
+    } else {
+        0
+    }
 }
 
 /// The value at `index` of an array attribute, copying only that one.
 pub fn nth(e: &CFType, name: &str, index: usize) -> Option<CFType> {
     let n = CFString::new(name);
     let mut out: CFArrayRef = std::ptr::null();
-    let err = unsafe { AXUIElementCopyAttributeValues(el(e), n.as_concrete_TypeRef(), index as _, 1, &mut out) };
+    let err = unsafe {
+        AXUIElementCopyAttributeValues(el(e), n.as_concrete_TypeRef(), index as _, 1, &mut out)
+    };
     if err != kAXErrorSuccess || out.is_null() {
         return None;
     }
