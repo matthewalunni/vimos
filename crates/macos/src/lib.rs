@@ -7,3 +7,4 @@ pub mod keys;
 pub mod overlay;
 pub mod platform;
 pub mod roles;
+pub mod rows;

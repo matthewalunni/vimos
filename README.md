@@ -25,7 +25,7 @@ Part of [vim-everywhere](https://github.com/matthewalunni/vim-everywhere).
 | Command | Does |
 |---|---|
 | `vimos hint` | Labels everything clickable in the focused window. Type a label to click it (the letters you've typed dim). `Shift` on the last letter right-clicks. `Esc`, or running `vimos hint` again, cancels. |
-| `vimos scroll` | Scroll mode on the focused pane, shown with a yellow outline. `j`/`k` move one row (they send arrow keys), `h`/`l` left/right, `d`/`u` half a page, `gg`/`G` top/bottom, `Tab` next pane, `Esc` or `i` to leave. |
+| `vimos scroll` | Scroll mode on the focused pane, shown with a yellow outline. `j`/`k` move one row, `h`/`l` left/right, `d`/`u` half a page, `gg`/`G` to the first/last row, `Tab` next pane, `Esc` or `i` to leave. In lists (Finder, sidebars, tables) every key moves the selection, so they work together; elsewhere `d`/`u`/`gg`/`G` scroll the view. |
 | `/` (in scroll mode) | nvim-like search of what's in view in the pane. Type to outline matches (smartcase: case-insensitive unless you type a capital), `Enter` selects the current match, `n`/`N` go to the next/previous one, `Esc` clears. |
 | `vimos grid` | Splits the window 3×3, lettered `q w e` / `a s d` / `z x c`. Each letter zooms into that cell, `Backspace` zooms out, `Space` clicks the centre (`Shift+Space` right-clicks), `Esc` cancels. For canvases, games and anything without labels. |
 

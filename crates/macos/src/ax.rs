@@ -370,3 +370,36 @@ pub fn search_items(area: &CFType) -> Vec<Searchable> {
 pub fn children(e: &CFType) -> Vec<CFType> {
     attr(e, "AXChildren").map(|k| items(&k)).unwrap_or_default()
 }
+
+/// The items of an array attribute (`AXRows`, `AXVisibleRows`), type-checked.
+pub fn array(e: &CFType, name: &str) -> Vec<CFType> {
+    attr(e, name).map(|k| items(&k)).unwrap_or_default()
+}
+
+/// How many values an array attribute holds, without copying them (a big folder can
+/// have thousands of rows).
+pub fn count(e: &CFType, name: &str) -> usize {
+    let n = CFString::new(name);
+    let mut c: core_foundation::base::CFIndex = 0;
+    let err = unsafe { AXUIElementGetAttributeValueCount(el(e), n.as_concrete_TypeRef(), &mut c) };
+    if err == kAXErrorSuccess { c.max(0) as usize } else { 0 }
+}
+
+/// The value at `index` of an array attribute, copying only that one.
+pub fn nth(e: &CFType, name: &str, index: usize) -> Option<CFType> {
+    let n = CFString::new(name);
+    let mut out: CFArrayRef = std::ptr::null();
+    let err = unsafe { AXUIElementCopyAttributeValues(el(e), n.as_concrete_TypeRef(), index as _, 1, &mut out) };
+    if err != kAXErrorSuccess || out.is_null() {
+        return None;
+    }
+    let arr: CFArray<CFType> = unsafe { CFArray::wrap_under_create_rule(out) };
+    arr.get(0).map(|v| v.clone())
+}
+
+/// Sets an attribute to a list of elements, such as `AXSelectedRows`.
+pub fn set_elements(e: &CFType, name: &str, values: &[CFType]) -> i32 {
+    let n = CFString::new(name);
+    let arr = CFArray::from_CFTypes(values);
+    unsafe { AXUIElementSetAttributeValue(el(e), n.as_concrete_TypeRef(), arr.as_CFTypeRef()) }
+}

@@ -1,6 +1,6 @@
 //! Synthesized mouse clicks and scrolls, posted at the HID level like real input.
 use crate::coords::wheel_delta;
-use core_graphics::event::{CGEvent, CGEventTapLocation, CGEventType, CGMouseButton, EventField, ScrollEventUnit};
+use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField, ScrollEventUnit};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint;
 use vimos_core::{Arrow, Edge, Rect};
@@ -67,6 +67,9 @@ pub fn send_arrow(arrow: Arrow) {
     for down in [true, false] {
         if let Some(e) = source().and_then(|s| CGEvent::new_keyboard_event(s, code, down).ok()) {
             e.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, MARKER);
+            // Shift may still be down from the key that triggered this (G is Shift+g);
+            // without clearing it the app sees Shift+arrow and extends the selection.
+            e.set_flags(CGEventFlags::CGEventFlagNull);
             e.post(CGEventTapLocation::HID);
         }
     }

@@ -5,6 +5,7 @@ use crate::capture::Capture;
 use crate::input;
 use crate::overlay::MacOverlay;
 use crate::roles::press_first;
+use crate::rows;
 use core_foundation::base::CFType;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplicationActivationOptions, NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
@@ -39,6 +40,17 @@ pub struct MacPlatform {
 }
 
 impl MacPlatform {
+    /// The pane's row list (an outline or table, such as Finder's file list), if it is one
+    /// or holds one directly.
+    fn row_container(&self, area: &ScrollArea) -> Option<CFType> {
+        let el = self.last.borrow().areas.get(area.id.0 as usize).cloned()?;
+        let role = |e: &CFType| ax::attr(e, "AXRole").and_then(|r| ax::string(&r)).unwrap_or_default();
+        if rows::is_row_container(&role(&el)) {
+            return Some(el);
+        }
+        ax::children(&el).into_iter().find(|c| rows::is_row_container(&role(c)))
+    }
+
     pub fn new(mtm: MainThreadMarker, font_size: f64) -> Result<MacPlatform> {
         if !ax::is_trusted() {
             return Err(PlatformError::NotTrusted);
@@ -214,11 +226,45 @@ impl Platform for MacPlatform {
     }
 
     fn scroll(&self, area: &ScrollArea, dx: f64, dy: f64) -> Result<()> {
+        // In a row list, move the selection like j/k do, so a later j/k carries on from
+        // here instead of jumping back to wherever the selection was left.
+        if dx == 0.0
+            && dy != 0.0
+            && let Some(list) = self.row_container(area)
+        {
+            let rows = rows::half_page_rows(ax::array(&list, "AXVisibleRows").len());
+            let arrow = if dy > 0.0 { Arrow::Down } else { Arrow::Up };
+            for _ in 0..rows {
+                input::send_arrow(arrow);
+            }
+            return Ok(());
+        }
         input::scroll_at(input::center(area.frame), dx, dy);
         Ok(())
     }
 
     fn scroll_to(&self, area: &ScrollArea, edge: Edge) -> Result<()> {
+        if let Some(list) = self.row_container(area) {
+            let count = ax::count(&list, "AXRows");
+            for i in rows::edge_candidates(count, edge, 4) {
+                let Some(row) = ax::nth(&list, "AXRows", i) else { continue };
+                // Replace the selection; if the app refuses, select the row itself.
+                if ax::set_elements(&list, "AXSelectedRows", std::slice::from_ref(&row)) != 0 {
+                    ax::set_bool(&row, "AXSelected", true);
+                }
+                if ax::array(&list, "AXSelectedRows").is_empty() {
+                    continue; // not a selectable row (Finder's list starts with one)
+                }
+                ax::perform(&row, "AXScrollToVisible");
+                // Finder ignores AXScrollToVisible on its rows, and an arrow pressed at the
+                // edge doesn't scroll either. One step away and one back leaves the same
+                // row selected, and the app scrolls it into view.
+                let (away, back) = if edge == Edge::Top { (Arrow::Down, Arrow::Up) } else { (Arrow::Up, Arrow::Down) };
+                input::send_arrow(away);
+                input::send_arrow(back);
+                return Ok(());
+            }
+        }
         input::scroll_to(input::center(area.frame), edge);
         Ok(())
     }
