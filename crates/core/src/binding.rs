@@ -144,6 +144,19 @@ pub fn format_hotkey(h: &Hotkey) -> String {
     out
 }
 
+/// Keys whose ⌘ (or ⌘⇧) combo is a standard app shortcut: Quit, Close, Hide, Minimize,
+/// Copy, Paste, Cut, Undo, Select All, Save, New, New Tab, Print, Find, Settings and
+/// Cycle Windows. ⌘Tab is the app switcher, and Tab can't be a hotkey anyway.
+const APP_SHORTCUT_KEYS: &[char] = &[
+    'q', 'w', 'h', 'm', 'c', 'v', 'x', 'z', 'a', 's', 'n', 't', 'p', 'f', ',', '`',
+];
+
+/// True when `h` is ⌘ or ⌘⇧ (no ⌃ or ⌥) on a key apps use for a standard shortcut: taking
+/// it globally would break that shortcut in every app.
+pub fn is_app_shortcut(h: &Hotkey) -> bool {
+    h.cmd && !h.ctrl && !h.option && APP_SHORTCUT_KEYS.contains(&h.key)
+}
+
 /// Mac-style display, e.g. `⌥;`.
 pub fn hotkey_symbols(h: &Hotkey) -> String {
     let mut out = String::new();
@@ -260,5 +273,33 @@ mod tests {
             "shift+cmd+k"
         );
         assert_eq!(hotkey_symbols(&h), "⌥;");
+    }
+
+    #[test]
+    fn command_only_standard_shortcuts_are_app_shortcuts() {
+        let app = |s| is_app_shortcut(&parse_hotkey(s).unwrap().unwrap());
+        for s in [
+            "cmd+w",
+            "cmd+q",
+            "cmd+c",
+            "cmd+v",
+            "cmd+shift+z",
+            "cmd+,",
+            "cmd+`",
+            "cmd+shift+t",
+        ] {
+            assert!(app(s), "{s}");
+        }
+        // ⌃ or ⌥ makes it vimos's own; other ⌘ keys are free.
+        for s in [
+            "cmd+option+w",
+            "ctrl+cmd+q",
+            "option+v",
+            "ctrl+c",
+            "cmd+j",
+            "cmd+;",
+        ] {
+            assert!(!app(s), "{s}");
+        }
     }
 }

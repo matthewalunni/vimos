@@ -9,7 +9,9 @@ use objc2_app_kit::{
 use objc2_foundation::{NSObject, NSRect, NSString, NSTimer};
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
-use vimos_core::{Binding, Hotkey, Key, display_binding, format_binding, format_hotkey};
+use vimos_core::{
+    Binding, Hotkey, Key, display_binding, format_binding, format_hotkey, is_app_shortcut,
+};
 
 /// How long scroll `top` waits for its second key.
 const SECOND_KEY_SECS: f64 = 0.6;
@@ -89,8 +91,9 @@ define_class!(
         // SAFETY: the signature matches `-[NSResponder resignFirstResponder]`.
         #[unsafe(method(resignFirstResponder))]
         fn resign_first_responder(&self) -> bool {
-            // Clicked elsewhere, or focus moved on: that cancels.
-            self.finish(None, false);
+            // Clicked elsewhere, or focus moved on: that cancels. Focus is already on its
+            // way out, so `finish` mustn't move it.
+            self.finish(None, true);
             unsafe { msg_send![super(self), resignFirstResponder] }
         }
 
@@ -108,7 +111,8 @@ define_class!(
         #[unsafe(method(performKeyEquivalent:))]
         fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
             // ⌘ (and some ⌃) combos come here before `keyDown:`; while recording they're
-            // the key being recorded, not a menu shortcut.
+            // the key being recorded, not a menu shortcut (`record` refuses the standard
+            // app shortcuts like ⌘W).
             if self.ivars().recording.get() {
                 self.record(event);
                 true
@@ -249,7 +253,13 @@ impl RecorderField {
                         option,
                         shift,
                     };
-                    self.finish(Some(format_hotkey(&h)), false);
+                    if is_app_shortcut(&h) {
+                        // Taken globally, ⌘W would open a mode in every app instead of
+                        // closing the window.
+                        self.emit(RecorderEvent::Notice("That's an app shortcut — add ⌥ or ⌃"));
+                    } else {
+                        self.finish(Some(format_hotkey(&h)), false);
+                    }
                 }
                 _ => self.emit(RecorderEvent::Notice("That key can't be a hotkey")),
             }
