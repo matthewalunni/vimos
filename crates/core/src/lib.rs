@@ -9,6 +9,7 @@ mod labels;
 mod scroll;
 mod search;
 mod textgrid;
+mod visual;
 
 pub use config::*;
 pub use element::*;
@@ -20,3 +21,4 @@ pub use labels::*;
 pub use scroll::*;
 pub use search::*;
 pub use textgrid::*;
+pub use visual::*;
