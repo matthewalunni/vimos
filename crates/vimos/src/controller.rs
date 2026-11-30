@@ -17,12 +17,14 @@ pub enum Command {
     Reload,
 }
 
-/// Visual mode wants the screen under `area` read (capture + OCR, off the main thread)
-/// after `delay_ms`, with the result handed back through `Controller::on_text`.
+/// Visual mode wants the text in `area` read (capture + OCR, off the main thread) after
+/// `delay_ms`, with the result handed back through `Controller::on_text`. The capture is
+/// of the window at `window` alone, so nothing behind a translucent terminal is read.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextRequest {
     pub generation: u64,
     pub area: Rect,
+    pub window: Rect,
     pub delay_ms: u64,
 }
 
@@ -211,7 +213,7 @@ impl<P: Platform> Controller<P> {
         let outcome = match v.mode.as_mut() {
             Some(mode) => mode.on_text(grid),
             None => {
-                let (mode, outcome) = VisualMode::new(grid, v.area, &self.config.alphabet(), v.linewise);
+                let (mode, outcome) = VisualMode::new(grid, &self.config.alphabet(), v.linewise);
                 v.mode = Some(mode);
                 outcome
             }
@@ -266,7 +268,7 @@ impl<P: Platform> Controller<P> {
         let area = area.unwrap_or(window.frame);
         self.session += 1;
         self.read_in_flight = false;
-        self.text_request = Some(TextRequest { generation: self.session, area, delay_ms: 0 });
+        self.text_request = Some(TextRequest { generation: self.session, area, window: window.frame, delay_ms: 0 });
         self.mode = Mode::Visual(Box::new(Visual { mode: None, window, area, linewise, notice: false }));
         if !capturing {
             self.platform.key_capture().start(self.boxed_sink())?;
@@ -328,7 +330,8 @@ impl<P: Platform> Controller<P> {
         let Mode::Visual(v) = &self.mode else { return };
         let selecting = v.mode.as_ref().is_some_and(|m| m.held().is_some());
         if selecting && !self.read_in_flight && self.text_request.is_none() {
-            self.text_request = Some(TextRequest { generation: self.session, area: v.area, delay_ms: VISUAL_REFRESH_MS });
+            self.text_request =
+                Some(TextRequest { generation: self.session, area: v.area, window: v.window.frame, delay_ms: VISUAL_REFRESH_MS });
         }
     }
 

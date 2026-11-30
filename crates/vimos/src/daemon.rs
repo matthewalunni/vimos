@@ -48,7 +48,7 @@ fn run_on_controller(f: Job) {
                 // the key tap runs.
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_millis(req.delay_ms));
-                    let result = vimos_macos::ocr::read_text(req.area);
+                    let result = vimos_macos::ocr::read_text(req.area, req.window);
                     DispatchQueue::main().exec_async(move || with_controller(move |c| c.on_text(req.generation, result)));
                 });
             }

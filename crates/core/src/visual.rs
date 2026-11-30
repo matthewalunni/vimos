@@ -35,7 +35,6 @@ enum Phase {
 
 pub struct VisualMode {
     grid: TextGrid,
-    area: Rect,
     start_linewise: bool,
     phase: Phase,
     /// Where the mouse went down, while it is down.
@@ -46,13 +45,12 @@ pub struct VisualMode {
 
 impl VisualMode {
     /// Starts by labelling every word; `linewise` starts in line selection (`V`).
-    pub fn new(grid: TextGrid, area: Rect, alphabet: &[char], linewise: bool) -> (VisualMode, VisualOutcome) {
+    pub fn new(grid: TextGrid, alphabet: &[char], linewise: bool) -> (VisualMode, VisualOutcome) {
         let starts = grid.word_starts();
         let labels: Vec<(String, Pos)> = generate_labels(alphabet, starts.len()).into_iter().zip(starts).collect();
         let empty = labels.is_empty();
         let mut mode = VisualMode {
             grid,
-            area,
             start_linewise: linewise,
             phase: Phase::Pick { labels, typed: String::new() },
             held: None,
@@ -91,20 +89,20 @@ impl VisualMode {
     /// scrolled, or cancels if it can't be found.
     pub fn on_text(&mut self, grid: TextGrid) -> VisualOutcome {
         let Phase::Select { anchor, cursor, linewise } = self.phase else { return VisualOutcome::Ignored };
-        let found = grid.find_row(&self.grid.row_text(anchor.row), anchor.row);
-        let shifted = found.and_then(|row| {
-            let delta = row as isize - anchor.row as isize;
+        let shifted = grid.offset_from(&self.grid).and_then(|delta| {
+            let anchor_row = anchor.row.checked_add_signed(delta).filter(|&r| r < grid.rows())?;
             let cursor_row = cursor.row.checked_add_signed(delta).filter(|&r| r < grid.rows())?;
-            Some((delta, row, cursor_row))
+            Some((delta, anchor_row, cursor_row))
         });
         let Some((delta, anchor_row, cursor_row)) = shifted else {
             self.phase = Phase::Done;
             return VisualOutcome::Cancel { steps: self.release(), message: Some(MOVED.into()) };
         };
-        self.grid = grid;
         if delta == 0 {
+            // Keep the first read: the highlighted rows in this one may be misread.
             return VisualOutcome::Ignored;
         }
+        self.grid = grid;
         let clamp = |row: usize, col: usize| Pos { row, col: col.min(self.grid.row_len(row).saturating_sub(1)) };
         let (anchor, cursor) = (clamp(anchor_row, anchor.col), clamp(cursor_row, cursor.col));
         self.held = Some(self.down_point(anchor, cursor, linewise));
@@ -227,10 +225,19 @@ impl VisualMode {
         VisualOutcome::Mouse { steps, cursor: self.cell(cursor), linewise }
     }
 
+    /// Linewise presses go just inside the text's left and right edges: a drag past a
+    /// row's last character selects to its end, and the window's own edges (where a
+    /// press would grab the resize border) are never touched.
+    fn line_edges(&self) -> (f64, f64) {
+        let b = self.grid.text_bounds();
+        (b.x + 1., b.x + b.w - 1.)
+    }
+
     fn down_point(&self, anchor: Pos, cursor: Pos, linewise: bool) -> Point {
         if linewise {
+            let (left, right) = self.line_edges();
             let y = self.row_mid(anchor.row);
-            if cursor.row >= anchor.row { Point { x: self.area.x + 2., y } } else { Point { x: self.area.x + self.area.w - 2., y } }
+            if cursor.row >= anchor.row { Point { x: left, y } } else { Point { x: right, y } }
         } else {
             let c = self.cell(anchor);
             let y = c.y + c.h / 2.;
@@ -240,8 +247,9 @@ impl VisualMode {
 
     fn cursor_point(&self, anchor: Pos, cursor: Pos, linewise: bool) -> Point {
         if linewise {
+            let (left, right) = self.line_edges();
             let y = self.row_mid(cursor.row);
-            if cursor.row >= anchor.row { Point { x: self.area.x + self.area.w - 2., y } } else { Point { x: self.area.x + 2., y } }
+            if cursor.row >= anchor.row { Point { x: right, y } } else { Point { x: left, y } }
         } else {
             let c = self.cell(cursor);
             let y = c.y + c.h / 2.;
@@ -276,7 +284,6 @@ mod tests {
 
     const CW: f64 = 8.0;
     const CH: f64 = 16.0;
-    const AREA: Rect = Rect { x: 0., y: 0., w: 400., h: 300. };
 
     fn mono(lines: &[&str]) -> TextGrid {
         TextGrid::new(
@@ -325,14 +332,14 @@ mod tests {
 
     /// Grid "ab cde" / "fghij", started with the label on "cde" (row 0, text col 3).
     fn on_cde() -> VisualMode {
-        let (mut m, _) = VisualMode::new(mono(&["ab cde", "fghij"]), AREA, &ABC, false);
+        let (mut m, _) = VisualMode::new(mono(&["ab cde", "fghij"]), &ABC, false);
         m.on_key(key('s'));
         m
     }
 
     #[test]
     fn starts_with_labels_on_words() {
-        let (_, out) = VisualMode::new(mono(&["ab cde", "fghij"]), AREA, &ABC, false);
+        let (_, out) = VisualMode::new(mono(&["ab cde", "fghij"]), &ABC, false);
         assert_eq!(
             out,
             VisualOutcome::Labels { labels: vec![(cell(0, 0), "a".into()), (cell(0, 3), "s".into()), (cell(1, 0), "d".into())], typed: String::new() }
@@ -341,7 +348,7 @@ mod tests {
 
     #[test]
     fn label_presses_mouse_at_word() {
-        let (mut m, _) = VisualMode::new(mono(&["ab cde", "fghij"]), AREA, &ABC, false);
+        let (mut m, _) = VisualMode::new(mono(&["ab cde", "fghij"]), &ABC, false);
         assert_eq!(
             m.on_key(key('s')),
             VisualOutcome::Mouse { steps: vec![MouseStep::Down(left(0, 3)), MouseStep::Drag(right(0, 3))], cursor: cell(0, 3), linewise: false }
@@ -417,10 +424,12 @@ mod tests {
         assert_eq!(
             m.on_key(shifted('v')),
             VisualOutcome::Mouse {
+                // Inside the text's left and right edges (x 0..48), never at the window's
+                // edges, where a press would grab the resize border.
                 steps: vec![
                     MouseStep::Up(right(1, 3)),
-                    MouseStep::Down(Point { x: 2., y: row_mid(0) }),
-                    MouseStep::Drag(Point { x: 398., y: row_mid(1) }),
+                    MouseStep::Down(Point { x: 1., y: row_mid(0) }),
+                    MouseStep::Drag(Point { x: 47., y: row_mid(1) }),
                 ],
                 cursor: cell(1, 3),
                 linewise: true
@@ -430,7 +439,7 @@ mod tests {
         assert_eq!(
             m.on_key(key('v')),
             VisualOutcome::Mouse {
-                steps: vec![MouseStep::Up(Point { x: 398., y: row_mid(1) }), MouseStep::Down(left(0, 3)), MouseStep::Drag(right(1, 3))],
+                steps: vec![MouseStep::Up(Point { x: 47., y: row_mid(1) }), MouseStep::Down(left(0, 3)), MouseStep::Drag(right(1, 3))],
                 cursor: cell(1, 3),
                 linewise: false
             }
@@ -439,11 +448,11 @@ mod tests {
 
     #[test]
     fn linewise_start_from_scroll_mode() {
-        let (mut m, _) = VisualMode::new(mono(&["ab cde", "fghij"]), AREA, &ABC, true);
+        let (mut m, _) = VisualMode::new(mono(&["ab cde", "fghij"]), &ABC, true);
         assert_eq!(
             m.on_key(key('d')),
             VisualOutcome::Mouse {
-                steps: vec![MouseStep::Down(Point { x: 2., y: 24. }), MouseStep::Drag(Point { x: 398., y: 24. })],
+                steps: vec![MouseStep::Down(Point { x: 1., y: 24. }), MouseStep::Drag(Point { x: 47., y: 24. })],
                 cursor: cell(1, 0),
                 linewise: true
             }
@@ -458,7 +467,7 @@ mod tests {
 
     #[test]
     fn slash_enter_starts_at_fuzzy_match() {
-        let (mut m, _) = VisualMode::new(mono(&["ab cde", "fghij"]), AREA, &ABC, false);
+        let (mut m, _) = VisualMode::new(mono(&["ab cde", "fghij"]), &ABC, false);
         assert_eq!(m.on_key(key('/')), VisualOutcome::Prompt { query: String::new(), matches: vec![] });
         m.on_key(key('g'));
         m.on_key(key('h'));
@@ -471,14 +480,14 @@ mod tests {
 
     #[test]
     fn esc_in_prompt_returns_to_labels() {
-        let (mut m, _) = VisualMode::new(mono(&["ab"]), AREA, &ABC, false);
+        let (mut m, _) = VisualMode::new(mono(&["ab"]), &ABC, false);
         m.on_key(key('/'));
         assert_eq!(m.on_key(Key::Esc), VisualOutcome::Labels { labels: vec![(cell(0, 0), "a".into())], typed: String::new() });
     }
 
     #[test]
     fn empty_grid_cancels_without_mouse() {
-        let (m, out) = VisualMode::new(TextGrid::default(), AREA, &ABC, false);
+        let (m, out) = VisualMode::new(TextGrid::default(), &ABC, false);
         assert_eq!(out, VisualOutcome::Cancel { steps: vec![], message: None });
         assert_eq!(m.held(), None);
     }
@@ -509,7 +518,18 @@ mod tests {
 
     #[test]
     fn pick_phase_ignores_reads() {
-        let (mut m, _) = VisualMode::new(mono(&["ab"]), AREA, &ABC, false);
+        let (mut m, _) = VisualMode::new(mono(&["ab"]), &ABC, false);
         assert_eq!(m.on_text(mono(&["zz"])), VisualOutcome::Ignored);
+    }
+
+    #[test]
+    fn on_text_ignores_a_misread_highlighted_row() {
+        let nine = ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'];
+        let (mut m, _) = VisualMode::new(mono(&["ab cde", "fghij", "klmno", "pqrst"]), &nine, false);
+        m.on_key(key('s'));
+        m.on_key(key('j'));
+        // The selected rows read badly while highlighted; nothing scrolled.
+        assert_eq!(m.on_text(mono(&["@b c#e", "f9h!j", "klmno", "pqrst"])), VisualOutcome::Ignored);
+        assert_eq!(m.on_key(key('l')), VisualOutcome::Mouse { steps: vec![MouseStep::Drag(right(1, 4))], cursor: cell(1, 4), linewise: false });
     }
 }

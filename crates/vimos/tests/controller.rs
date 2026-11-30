@@ -532,5 +532,6 @@ fn scroll_v_starts_visual_on_pane() {
     c.on_event(ch('v'));
     let req = c.take_text_request().expect("a read");
     assert_eq!(req.area, Rect { x: 0., y: 0., w: 800., h: 600. });
+    assert_eq!(req.window, WIN, "the capture is of the window, read within the pane");
     assert_eq!(log(&c).iter().filter(|r| **r == Rec::Start).count(), 1, "capture keeps running");
 }

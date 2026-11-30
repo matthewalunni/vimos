@@ -2,8 +2,9 @@
 
 Keyboard hints for every macOS app. Press a key and every clickable thing in the focused
 window gets a short label: type the label to click it. A scroll mode moves through lists
-with `j`/`k`, `/` searches what's in a pane like nvim, and a 3×3 grid can click anywhere,
-even where apps expose nothing to click.
+with `j`/`k`, `/` searches what's in a pane like nvim, a 3×3 grid can click anywhere,
+even where apps expose nothing to click, and visual mode selects and copies text with vim
+keys in any terminal.
 
 It works the way Vimium works in a browser, but for Finder, Messages, Slack, Discord,
 System Settings and most other apps. It reads the macOS Accessibility tree and draws
@@ -21,14 +22,25 @@ Part of [vim-everywhere](https://github.com/matthewalunni/vim-everywhere).
 | `vimos hint` | Labels everything clickable in the focused window. Type a label to click it (the letters you've typed dim). `Shift` on the last letter right-clicks. `Esc`, or running `vimos hint` again, cancels. |
 | `vimos scroll` | Scroll mode on the focused pane, shown with a yellow outline. `j`/`k` move one row (they send arrow keys), `h`/`l` left/right, `d`/`u` half a page, `gg`/`G` top/bottom, `Tab` next pane, `Esc` or `i` to leave. |
 | `/` (in scroll mode) | nvim-like search of what's in view in the pane. Type to outline matches (smartcase: case-insensitive unless you type a capital), `Enter` selects the current match, `n`/`N` go to the next/previous one, `Esc` clears. |
+| `vimos visual` | Selects text with the keyboard, in any terminal or app where dragging selects text. Every word gets a label: type one to start there, or `/` and a few letters, then `Enter`. Extend with `h`/`l`, `w`/`b`/`e`, `0`/`$`, `j`/`k`; `v`/`V` switch between characters and whole lines; `y` copies and exits; `Esc` cancels. Also `v`/`V` in scroll mode, on that pane. |
 | `vimos grid` | Splits the window 3×3, lettered `q w e` / `a s d` / `z x c`. Each letter zooms into that cell, `Backspace` zooms out, `Space` clicks the centre (`Shift+Space` right-clicks), `Esc` cancels. For canvases, games and anything without labels. |
 
-Hint and grid modes close after 10 seconds without a key. A mouse click or switching apps
+Hint, grid and visual modes close after 10 seconds without a key. A mouse click or switching apps
 ends any mode. While a mode is open, vimos takes every plain key, but key combos with
 `Cmd`, `Ctrl` or `Option` still reach the app, so your window manager keys keep working.
 
 vimos has **no hotkeys of its own**: you bind those three commands to keys with whatever
 you already use (see [Hotkeys](#hotkeys)).
+
+### How visual mode works
+
+GPU-drawn terminals (Ghostty, kitty, WezTerm, Herdr) don't expose their text to
+Accessibility, so visual mode reads the screen instead: it captures the window, finds the
+words with macOS's on-device text recognition, and puts the labels on them. Then it
+selects by holding down a real mouse drag that your keys move. The terminal draws its
+own highlight, and `y` presses `Cmd-C`, so the copied text comes from the terminal and is
+exact even where the text recognition misreads a character. If new output scrolls the
+text while you select, the selection follows it, or is cancelled if the text is gone.
 
 ## Requirements
 
@@ -55,7 +67,9 @@ The script:
 
 Then **grant Accessibility permission**: macOS shows a prompt, or go to System Settings →
 Privacy & Security → Accessibility and turn on **Vimos**. vimos waits for this and starts
-working within a couple of seconds, with no restart needed. Check with:
+working within a couple of seconds, with no restart needed. Visual mode also needs
+**Screen Recording** permission, asked for the first time you use it (System Settings →
+Privacy & Security → Screen & System Audio Recording → **Vimos**). Check with:
 
 ```sh
 vimos doctor
@@ -90,8 +104,8 @@ git pull && ./scripts/install-macos.sh
 
 ## Hotkeys
 
-Bind `vimos hint`, `vimos scroll` and `vimos grid` to keys. The examples use
-`Option-;`, `Option-.` and `Option-/`.
+Bind `vimos hint`, `vimos scroll`, `vimos grid` and `vimos visual` to keys. The examples use
+`Option-;`, `Option-.`, `Option-/` and `Option-v`.
 
 **AeroSpace** (`~/.aerospace.toml`, under `[mode.main.binding]`):
 
@@ -99,6 +113,7 @@ Bind `vimos hint`, `vimos scroll` and `vimos grid` to keys. The examples use
 alt-semicolon = 'exec-and-forget ~/.local/bin/vimos hint'
 alt-period = 'exec-and-forget ~/.local/bin/vimos scroll'
 alt-slash = 'exec-and-forget ~/.local/bin/vimos grid'
+alt-v = 'exec-and-forget ~/.local/bin/vimos visual'
 ```
 
 **skhd** (`~/.skhdrc`):
@@ -107,13 +122,14 @@ alt-slash = 'exec-and-forget ~/.local/bin/vimos grid'
 alt - 0x29 : ~/.local/bin/vimos hint
 alt - 0x2F : ~/.local/bin/vimos scroll
 alt - 0x2C : ~/.local/bin/vimos grid
+alt - v : ~/.local/bin/vimos visual
 ```
 
 **Hammerspoon** (`~/.hammerspoon/init.lua`):
 
 ```lua
 local vimos = os.getenv("HOME") .. "/.local/bin/vimos"
-for key, cmd in pairs({ [";"] = "hint", ["."] = "scroll", ["/"] = "grid" }) do
+for key, cmd in pairs({ [";"] = "hint", ["."] = "scroll", ["/"] = "grid", v = "visual" }) do
   hs.hotkey.bind({ "alt" }, key, function() hs.task.new(vimos, nil, { cmd }):start() end)
 end
 ```
@@ -133,6 +149,13 @@ font_size = 13
 # accessibility press. Try it for apps where a label does nothing.
 [apps."com.tinyspeck.slackmacgap"]
 prefer = "click"
+
+# Visual mode holds this key during its drag, so the drag selects text even when vim,
+# tmux or htop inside the terminal has taken the mouse: none | shift | option | fn.
+# Defaults: shift for Ghostty, Herdr, kitty, WezTerm and Alacritty; fn for Terminal;
+# option for iTerm2; none elsewhere.
+[apps."com.mitchellh.ghostty"]
+select_modifier = "shift"
 ```
 
 A missing or broken config falls back to defaults; `vimos doctor` shows any warnings.
@@ -176,6 +199,9 @@ Then remove Vimos from System Settings → Privacy & Security → Accessibility.
 - macOS only for now.
 - Keys assume a US keyboard layout.
 - `/` search covers what's in view in a pane, not rows scrolled out of view.
+- Visual mode selects only what's on screen, and its labels and `/` follow what the text
+  recognition read, which is less reliable for small or unusual fonts (Terminal.app's
+  default font reads worst). The copied text is always exact.
 - Some apps report no scrollable panes (Messages), so scroll mode has nothing to work on
   there; hints and the grid still work.
 - A few apps answer accessibility queries slowly (Messages takes about 0.2 s), so labels
@@ -184,7 +210,7 @@ Then remove Vimos from System Settings → Privacy & Security → Accessibility.
 ## How it works
 
 A small daemon (`vimos daemon`, started by the LaunchAgent) owns the Accessibility
-permission. The `vimos hint|scroll|grid` commands send one line to it over a Unix socket.
+permission. The `vimos hint|scroll|grid|visual` commands send one line to it over a Unix socket.
 To label a window it walks that window's accessibility tree, keeps what can be pressed and
 is visible, and draws labels on a transparent, click-through panel that never takes
 focus. While a mode is open, an event tap takes plain key presses and hands them to the
@@ -195,9 +221,9 @@ tests; the macOS backend implements a small platform interface that a Linux or W
 backend can implement later.
 
 ```
-crates/core      labels, hint/scroll/search/grid state machines, config
+crates/core      labels, hint/scroll/search/grid/visual state machines, text grid, config
 crates/platform  the interface each OS backend implements
-crates/macos     macOS backend: accessibility scan, overlay, event tap, input
+crates/macos     macOS backend: accessibility scan, overlay, event tap, input, screen OCR
 crates/vimos     the daemon, the CLI and the controller that ties them together
 ```
 
