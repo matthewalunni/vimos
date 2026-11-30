@@ -1,0 +1,6 @@
+VIMOS-VISUAL-TEST
+error: could not find Storage.getCookies in ~/.local/state/termbrowse/cookies.json
+commit 1f21fc9a0b3c4d5e  Author: test  0O lI1| ~!@#$%^&*()
+path=/usr/local/bin/vimos  port=127.0.0.1:8080  ratio=300-500
+the quick brown fox jumps over the lazy dog
+END-OF-SAMPLE
