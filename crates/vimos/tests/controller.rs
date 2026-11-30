@@ -961,3 +961,26 @@ fn esc_while_loading_ends() {
     c.on_event(CaptureEvent::Key(Key::Esc));
     assert_eq!(log(&c), vec![Rec::Start, Rec::Stop, Rec::Hide]);
 }
+
+#[test]
+fn remapped_search_next_moves_to_next_match() {
+    let mut c = controller(
+        Fake::with_buttons(0),
+        "[keys.scroll]\nsearch_next = \"m\"\nsearch_prev = \"p\"\n",
+    );
+    c.command(Command::Scroll);
+    for k in ['/', 'd', 'o'] {
+        c.on_event(ch(k));
+    }
+    c.on_event(CaptureEvent::Key(Key::Enter));
+    c.on_event(ch('m'));
+    assert!(log(&c).contains(&Rec::Reveal(2)));
+    let before = log(&c).len();
+    c.on_event(ch('n'));
+    assert!(
+        log(&c)[before..]
+            .iter()
+            .all(|r| matches!(r, Rec::Outline(_))),
+        "n no longer searches"
+    );
+}

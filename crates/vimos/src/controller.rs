@@ -3,9 +3,9 @@
 use std::sync::Arc;
 use vimos_core::{
     Config, DEFAULT_MERGE_IOU, Element, ElementId, GridMode, GridOutcome, HintMode, HintOutcome,
-    Key, MouseStep, OcrLine, Rect, ScrollArea, ScrollAreaId, ScrollMode, ScrollOutcome, Search,
-    SearchOutcome, TextGrid, VisualMode, VisualOutcome, area_containing, collapse_rows,
-    merge_overlapping, visible,
+    Key, MouseStep, OcrLine, Rect, ScrollAction, ScrollArea, ScrollAreaId, ScrollMode,
+    ScrollOutcome, Search, SearchOutcome, TextGrid, VisualMode, VisualOutcome, area_containing,
+    collapse_rows, key_matches, merge_overlapping, visible,
 };
 use vimos_platform::{CaptureEvent, Platform, PlatformError, WindowInfo};
 
@@ -166,19 +166,20 @@ impl<P: Platform> Controller<P> {
                         self.apply_search(outcome);
                     }
                     Some(s) => match key {
-                        Key::Char {
-                            c: 'n',
-                            shift: false,
-                        } => {
+                        k if key_matches(
+                            self.config.keys.scroll.get(ScrollAction::SearchNext).first,
+                            k,
+                        ) =>
+                        {
                             if let Some(o) = s.next_match() {
                                 self.apply_search(o);
                             }
                         }
-                        Key::Char { c: 'N', .. }
-                        | Key::Char {
-                            c: 'n',
-                            shift: true,
-                        } => {
+                        k if key_matches(
+                            self.config.keys.scroll.get(ScrollAction::SearchPrev).first,
+                            k,
+                        ) =>
+                        {
                             if let Some(o) = s.prev_match() {
                                 self.apply_search(o);
                             }
@@ -219,15 +220,7 @@ impl<P: Platform> Controller<P> {
                     return;
                 }
                 let Some(mode) = v.mode.as_mut() else { return };
-                if mode.held().is_some()
-                    && matches!(
-                        key,
-                        Key::Char {
-                            c: 'y',
-                            shift: false
-                        }
-                    )
-                {
+                if mode.held().is_some() && key_matches(mode.copy_key(), key) {
                     // The drag points come from a read that may be a line behind by now:
                     // copy only after a fresh one has been applied.
                     v.yank_pending = true;
@@ -292,7 +285,12 @@ impl<P: Platform> Controller<P> {
         let outcome = match v.mode.as_mut() {
             Some(mode) => mode.on_text(grid),
             None => {
-                let (mode, outcome) = VisualMode::new(grid, &self.config.alphabet(), v.linewise);
+                let (mode, outcome) = VisualMode::new(
+                    grid,
+                    &self.config.alphabet(),
+                    v.linewise,
+                    &self.config.keys.visual,
+                );
                 v.mode = Some(mode);
                 outcome
             }
@@ -303,10 +301,7 @@ impl<P: Platform> Controller<P> {
             && v.yank_pending
             && let Some(mode) = v.mode.as_mut()
         {
-            let outcome = mode.on_key(Key::Char {
-                c: 'y',
-                shift: false,
-            });
+            let outcome = mode.on_key(mode.copy_key());
             self.apply_visual(outcome);
         }
     }
@@ -344,9 +339,14 @@ impl<P: Platform> Controller<P> {
             .and_then(|f| area_containing(&areas, f));
         // No panes of any kind: scroll the whole window instead.
         let (mut mode, outcome) = if areas.is_empty() {
-            ScrollMode::window(window.frame)
+            ScrollMode::window(window.frame, &self.config.keys.scroll)
         } else {
-            ScrollMode::new(areas, focused, &self.config.alphabet())
+            ScrollMode::new(
+                areas,
+                focused,
+                &self.config.alphabet(),
+                &self.config.keys.scroll,
+            )
         };
         mode.set_line(self.config.scroll.line);
         if outcome == ScrollOutcome::Exit {
@@ -366,7 +366,7 @@ impl<P: Platform> Controller<P> {
 
     fn start_grid(&mut self) -> vimos_platform::Result<()> {
         let window = self.platform.focused_window()?;
-        let (mode, outcome) = GridMode::new(window.frame);
+        let (mode, outcome) = GridMode::new(window.frame, &self.config.keys.grid);
         self.mode = Mode::Grid { mode };
         self.apply_grid(outcome);
         self.platform.key_capture().start(self.boxed_sink())?;
