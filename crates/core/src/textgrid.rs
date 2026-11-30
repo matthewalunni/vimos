@@ -80,6 +80,25 @@ impl TextGrid {
             .collect()
     }
 
+    /// The start of each row's best fuzzy match for `query`, in document order.
+    pub fn find(&self, query: &str) -> Vec<Pos> {
+        (0..self.rows.len())
+            .filter_map(|row| fuzzy_distance(&self.rows[row].text, query).map(|(col, _)| Pos { row, col }))
+            .collect()
+    }
+
+    /// The row whose text is within 2 edits of `text` (whitespace ignored), nearest
+    /// `near`; the earlier row on a tie. Finds a row again after the screen scrolled.
+    pub fn find_row(&self, text: &str, near: usize) -> Option<usize> {
+        let want: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+        (0..self.rows.len())
+            .filter(|&row| {
+                let have: Vec<char> = self.rows[row].text.chars().filter(|c| !c.is_whitespace()).collect();
+                levenshtein(&have, &want) <= 2
+            })
+            .min_by_key(|&row| row.abs_diff(near))
+    }
+
     pub fn left(&self, p: Pos) -> Pos {
         Pos { row: p.row, col: p.col.saturating_sub(1) }
     }
@@ -137,6 +156,56 @@ impl TextGrid {
         }
         Pos { row, col: best.0 }
     }
+}
+
+/// Edits allowed for a query of `len` characters (whitespace excluded).
+fn allowed_edits(len: usize) -> usize {
+    match len {
+        0..=2 => 0,
+        3..=5 => 1,
+        _ => 2,
+    }
+}
+
+/// Approximate substring search (Sellers): the best match of `needle` anywhere in
+/// `hay`, as `(start, edits)`, or `None` past the allowed edits. Whitespace is removed
+/// from both first, so `start` indexes `hay`'s non-space characters, which are a
+/// row's cells. Smartcase: case-insensitive unless `needle` has a capital.
+pub fn fuzzy_distance(hay: &str, needle: &str) -> Option<(usize, usize)> {
+    let fold = !needle.chars().any(char::is_uppercase);
+    let prep = |t: &str| -> Vec<char> {
+        t.chars().filter(|c| !c.is_whitespace()).flat_map(|c| if fold { c.to_lowercase().collect::<Vec<_>>() } else { vec![c] }).collect()
+    };
+    let (h, n) = (prep(hay), prep(needle));
+    if n.is_empty() {
+        return None;
+    }
+    let k = allowed_edits(n.len());
+    // prev[j] = (edits, start) for needle[..i] ending at hay[..j]; a match may start anywhere.
+    let mut prev: Vec<(usize, usize)> = (0..=h.len()).map(|j| (0, j)).collect();
+    for (i, &nc) in n.iter().enumerate() {
+        let mut cur = vec![(i + 1, 0); h.len() + 1];
+        for j in 1..=h.len() {
+            let sub = (prev[j - 1].0 + usize::from(h[j - 1] != nc), prev[j - 1].1);
+            let del = (prev[j].0 + 1, prev[j].1);
+            let ins = (cur[j - 1].0 + 1, cur[j - 1].1);
+            cur[j] = [sub, del, ins].into_iter().min_by_key(|&(e, start)| (e, start)).unwrap();
+        }
+        prev = cur;
+    }
+    prev.iter().skip(1).map(|&(e, start)| (start, e)).filter(|&(_, e)| e <= k).min_by_key(|&(start, e)| (e, start))
+}
+
+fn levenshtein(a: &[char], b: &[char]) -> usize {
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut cur = vec![i + 1; b.len() + 1];
+        for (j, cb) in b.iter().enumerate() {
+            cur[j + 1] = (prev[j] + usize::from(ca != cb)).min(prev[j + 1] + 1).min(cur[j] + 1);
+        }
+        prev = cur;
+    }
+    prev[b.len()]
 }
 
 fn build_row(mut line: OcrLine) -> Option<Row> {
@@ -293,5 +362,48 @@ mod tests {
         assert_eq!(g.row_text(2), "k lm nop");
         assert_eq!(g.row_frame(1), Rect { x: 0., y: CH, w: 5. * CW, h: CH });
         assert_eq!(g.word_starts(), vec![pos(0, 0), pos(0, 2), pos(1, 0), pos(2, 0), pos(2, 1), pos(2, 3)]);
+    }
+
+    #[test]
+    fn fuzzy_ignores_ocr_spaces() {
+        assert_eq!(fuzzy_distance("in (Storage. getCookies /", "Storage.getCookies"), Some((3, 0)));
+    }
+
+    #[test]
+    fn fuzzy_allows_one_edit_for_short() {
+        assert_eq!(fuzzy_distance("c0mmit", "commit"), Some((0, 1)));
+        assert_eq!(fuzzy_distance("xx fxo", "fox"), Some((2, 1)));
+        assert_eq!(fuzzy_distance("ab", "ax"), None);
+    }
+
+    #[test]
+    fn fuzzy_rejects_too_many_edits() {
+        assert_eq!(fuzzy_distance("conThit", "commit"), None);
+        assert_eq!(fuzzy_distance("anything", ""), None);
+    }
+
+    #[test]
+    fn smartcase_in_fuzzy() {
+        assert_eq!(fuzzy_distance("Error here", "error"), Some((0, 0)));
+        assert_eq!(fuzzy_distance("error here", "ERROR"), None);
+    }
+
+    #[test]
+    fn find_returns_document_order() {
+        let g = TextGrid::new(mono(&[("see error", 0), ("nothing", 1), ("error again", 2)]));
+        assert_eq!(g.find("error"), vec![pos(0, 3), pos(2, 0)]);
+    }
+
+    #[test]
+    fn find_row_prefers_nearest_duplicate() {
+        let g = TextGrid::new(mono(&[("$ ls", 0), ("other", 1), ("$ ls", 2), ("x", 3), ("$ ls", 4)]));
+        assert_eq!(g.find_row("$ ls", 3), Some(2));
+        assert_eq!(g.find_row("$  1s", 4), Some(4));
+    }
+
+    #[test]
+    fn find_row_none_when_gone() {
+        let g = TextGrid::new(mono(&[("alpha beta", 0)]));
+        assert_eq!(g.find_row("completely different", 0), None);
     }
 }
