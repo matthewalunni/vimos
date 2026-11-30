@@ -39,6 +39,9 @@ fn doctor() -> i32 {
     // up as "running" below (it waits, not listening, until it is granted).
     let trusted = vimos_macos::ax::is_trusted();
     println!("accessibility permission (this terminal): {}", if trusted { "granted" } else { "missing" });
+    // Visual mode reads the screen; the daemon asks for this the first time it's used.
+    let recording = vimos_macos::ocr::screen_recording_allowed();
+    println!("screen recording permission (this terminal, for visual mode): {}", if recording { "granted" } else { "missing" });
     let sock = ipc::socket_path();
     let running = std::os::unix::net::UnixStream::connect(&sock).is_ok();
     println!(

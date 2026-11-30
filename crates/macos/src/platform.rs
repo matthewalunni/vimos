@@ -271,12 +271,13 @@ impl Platform for MacPlatform {
         Ok(())
     }
 
-    fn mouse(&self, _steps: &[MouseStep], _modifier: SelectModifier) -> Result<()> {
-        Err(PlatformError::Other("visual mode input isn't built yet".into()))
+    fn mouse(&self, steps: &[MouseStep], modifier: SelectModifier) -> Result<()> {
+        input::mouse(steps, modifier);
+        Ok(())
     }
 
     fn copy_selection(&self) -> Result<()> {
-        Err(PlatformError::Other("visual mode copy isn't built yet".into()))
+        if input::copy() { Ok(()) } else { Err(PlatformError::Timeout) }
     }
 
     fn overlay(&self) -> &dyn Overlay {

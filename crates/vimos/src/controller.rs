@@ -292,11 +292,14 @@ impl<P: Platform> Controller<P> {
                 self.platform.overlay().show_search(area, label, &[], Some(cursor));
             }
             VisualOutcome::Yank { steps } => {
+                // End first: the key tap runs on this thread, so while it's on, our own
+                // Cmd-C would wait in it for as long as copy_selection waits for the clipboard.
+                // The mode no longer holds the mouse, so end() doesn't release it.
+                self.end();
                 let result = self.platform.mouse(&steps, modifier).and_then(|()| self.platform.copy_selection());
                 if let Err(e) = result {
                     eprintln!("vimos: copy didn't reach the clipboard: {e}");
                 }
-                self.end();
                 return;
             }
             VisualOutcome::Cancel { steps, message } => {

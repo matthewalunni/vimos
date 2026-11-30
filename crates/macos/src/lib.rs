@@ -4,6 +4,7 @@ pub mod capture;
 pub mod coords;
 pub mod input;
 pub mod keys;
+pub mod ocr;
 pub mod overlay;
 pub mod platform;
 pub mod roles;

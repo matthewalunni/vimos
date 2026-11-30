@@ -436,8 +436,10 @@ fn label_then_l_then_y_drags_and_copies() {
         mouse_recs(&c),
         vec![vec![MouseStep::Down(p(25.)), MouseStep::Drag(p(31.))], vec![MouseStep::Drag(p(39.))], vec![MouseStep::Up(p(39.))]]
     );
+    // Capture stops first: its tap runs on the main thread, so our own Cmd-C would sit
+    // in it while copy_selection waits for the clipboard.
     let tail = &log(&c)[log(&c).len() - 4..];
-    assert_eq!(tail, [Rec::Mouse(vec![MouseStep::Up(p(39.))], SelectModifier::None), Rec::Copy, Rec::Stop, Rec::Hide]);
+    assert_eq!(tail, [Rec::Stop, Rec::Hide, Rec::Mouse(vec![MouseStep::Up(p(39.))], SelectModifier::None), Rec::Copy]);
     assert_eq!(c.hint_idle_generation(), None);
 }
 
