@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
-use vimos_core::{Action, Arrow, Edge, Element, ElementId, Prefer, Rect, ScrollArea, ScrollAreaId, SearchItem};
+use vimos_core::{Action, Arrow, Edge, Element, ElementId, MouseStep, Prefer, Rect, ScrollArea, ScrollAreaId, SearchItem, SelectModifier};
 use vimos_platform::{KeyCapture, Overlay, Platform, PlatformError, Result, WindowInfo};
 
 /// A scan finding fewer than this in a just-primed Electron app triggers one retry.
@@ -269,6 +269,14 @@ impl Platform for MacPlatform {
     fn click_at(&self, x: f64, y: f64, right: bool) -> Result<()> {
         input::click(core_graphics::geometry::CGPoint::new(x, y), right);
         Ok(())
+    }
+
+    fn mouse(&self, _steps: &[MouseStep], _modifier: SelectModifier) -> Result<()> {
+        Err(PlatformError::Other("visual mode input isn't built yet".into()))
+    }
+
+    fn copy_selection(&self) -> Result<()> {
+        Err(PlatformError::Other("visual mode copy isn't built yet".into()))
     }
 
     fn overlay(&self) -> &dyn Overlay {

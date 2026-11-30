@@ -1,8 +1,11 @@
 use std::cell::RefCell;
 use std::sync::Arc;
-use vimos::controller::{Command, Controller};
-use vimos_core::{Action, Arrow, Config, Edge, Element, ElementId, Key, Prefer, Rect, Role, ScrollArea, ScrollAreaId, SearchItem};
-use vimos_platform::{CaptureEvent, KeyCapture, Overlay, Platform, Result, WindowInfo};
+use vimos::controller::{Command, Controller, TextRequest};
+use vimos_core::{
+    Action, Arrow, Config, Edge, Element, ElementId, Key, MouseStep, OcrLine, OcrWord, Point, Prefer, Rect, Role, ScrollArea, ScrollAreaId,
+    SearchItem, SelectModifier,
+};
+use vimos_platform::{CaptureEvent, KeyCapture, Overlay, Platform, PlatformError, Result, WindowInfo};
 
 #[derive(Debug, Clone, PartialEq)]
 enum Rec {
@@ -20,6 +23,8 @@ enum Rec {
     Reveal(u64),
     Grid(Rect, usize),
     ClickAt(f64, f64, bool),
+    Mouse(Vec<MouseStep>, SelectModifier),
+    Copy,
 }
 
 const WIN: Rect = Rect { x: 0., y: 0., w: 1000., h: 800. };
@@ -117,6 +122,14 @@ impl Platform for Fake {
     }
     fn click_at(&self, x: f64, y: f64, right: bool) -> Result<()> {
         self.rec(Rec::ClickAt(x, y, right));
+        Ok(())
+    }
+    fn mouse(&self, steps: &[MouseStep], modifier: SelectModifier) -> Result<()> {
+        self.rec(Rec::Mouse(steps.to_vec(), modifier));
+        Ok(())
+    }
+    fn copy_selection(&self) -> Result<()> {
+        self.rec(Rec::Copy);
         Ok(())
     }
     fn overlay(&self) -> &dyn Overlay {
@@ -371,4 +384,151 @@ fn scrolling_after_a_jump_drops_the_stale_match_outline() {
     c.on_event(CaptureEvent::Key(Key::Enter));
     c.on_event(ch('d'));
     assert!(matches!(log(&c).last(), Some(Rec::Outline(_))));
+}
+
+/// "ab cde" / "fghij" on 8×16 pt cells at the window's top-left.
+fn screen_text() -> Vec<OcrLine> {
+    let word = |t: &str, col: usize, row: usize| OcrWord {
+        text: t.into(),
+        frame: Rect { x: col as f64 * 8., y: row as f64 * 16., w: t.len() as f64 * 8., h: 16. },
+    };
+    vec![OcrLine { words: vec![word("ab", 0, 0), word("cde", 3, 0)] }, OcrLine { words: vec![word("fghij", 0, 1)] }]
+}
+
+/// Starts visual mode and answers its first screen read.
+fn visual_with_text(c: &mut Controller<Fake>) -> TextRequest {
+    c.command(Command::Visual);
+    let req = c.take_text_request().expect("a read");
+    c.on_text(req.generation, Ok(screen_text()));
+    req
+}
+
+fn mouse_recs(c: &Controller<Fake>) -> Vec<Vec<MouseStep>> {
+    log(c).into_iter().filter_map(|r| if let Rec::Mouse(steps, _) = r { Some(steps) } else { None }).collect()
+}
+
+#[test]
+fn visual_command_requests_a_read_without_mouse() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Visual);
+    assert_eq!(log(&c), vec![Rec::Start]);
+    let req = c.take_text_request().expect("a read");
+    assert_eq!((req.area, req.delay_ms), (WIN, 0));
+    assert_eq!(c.take_text_request(), None);
+}
+
+#[test]
+fn first_read_shows_labels() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    visual_with_text(&mut c);
+    assert_eq!(log(&c).last(), Some(&Rec::Labels(vec!["a".into(), "s".into(), "d".into()])));
+}
+
+#[test]
+fn label_then_l_then_y_drags_and_copies() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    visual_with_text(&mut c);
+    c.on_event(ch('s'));
+    c.on_event(ch('l'));
+    c.on_event(ch('y'));
+    let p = |x: f64| Point { x, y: 8. };
+    assert_eq!(
+        mouse_recs(&c),
+        vec![vec![MouseStep::Down(p(25.)), MouseStep::Drag(p(31.))], vec![MouseStep::Drag(p(39.))], vec![MouseStep::Up(p(39.))]]
+    );
+    let tail = &log(&c)[log(&c).len() - 4..];
+    assert_eq!(tail, [Rec::Mouse(vec![MouseStep::Up(p(39.))], SelectModifier::None), Rec::Copy, Rec::Stop, Rec::Hide]);
+    assert_eq!(c.hint_idle_generation(), None);
+}
+
+#[test]
+fn select_modifier_comes_from_config() {
+    let mut c = controller(Fake::with_buttons(0), "[apps.\"com.tinyspeck.slackmacgap\"]\nselect_modifier = \"fn\"");
+    visual_with_text(&mut c);
+    c.on_event(ch('s'));
+    assert!(matches!(log(&c).iter().find(|r| matches!(r, Rec::Mouse(..))), Some(Rec::Mouse(_, SelectModifier::Fn))));
+}
+
+#[test]
+fn every_exit_releases_the_mouse() {
+    let anchor = Point { x: 25., y: 8. };
+    let release = Rec::Mouse(vec![MouseStep::Drag(anchor), MouseStep::Up(anchor)], SelectModifier::None);
+    for exit in ["idle", "mouse", "focus", "tap"] {
+        let mut c = controller(Fake::with_buttons(0), "");
+        visual_with_text(&mut c);
+        c.on_event(ch('s'));
+        c.on_event(ch('l'));
+        match exit {
+            "idle" => c.on_idle(c.hint_idle_generation().expect("idle timer")),
+            "mouse" => c.on_event(CaptureEvent::MouseDown),
+            "focus" => c.on_event(CaptureEvent::FocusChanged),
+            _ => c.on_event(CaptureEvent::TapDisabled),
+        }
+        let l = log(&c);
+        let at = l.iter().position(|r| *r == release).unwrap_or_else(|| panic!("{exit}: no release in {l:?}"));
+        assert_eq!(l[at + 1], Rec::Stop, "{exit}: release must come before capture stops");
+    }
+}
+
+#[test]
+fn stale_read_is_ignored() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Visual);
+    let old = c.take_text_request().unwrap();
+    c.command(Command::Visual); // toggles off
+    c.command(Command::Visual);
+    let before = log(&c).len();
+    c.on_text(old.generation, Ok(screen_text()));
+    assert_eq!(log(&c).len(), before);
+}
+
+#[test]
+fn select_phase_queues_refresh_every_300ms() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    visual_with_text(&mut c);
+    assert_eq!(c.take_text_request(), None, "no refresh while picking");
+    c.on_event(ch('s'));
+    let r = c.take_text_request().expect("refresh");
+    assert_eq!(r.delay_ms, 300);
+    assert_eq!(c.take_text_request(), None, "one read at a time");
+    c.on_event(ch('l'));
+    assert_eq!(c.take_text_request(), None, "still one read at a time");
+    c.on_text(r.generation, Ok(screen_text()));
+    assert_eq!(c.take_text_request().map(|r| r.delay_ms), Some(300));
+}
+
+#[test]
+fn no_screen_recording_shows_message_then_exits() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Visual);
+    let req = c.take_text_request().unwrap();
+    c.on_text(req.generation, Err(PlatformError::NoScreenRecording));
+    let msg = PlatformError::NoScreenRecording.to_string();
+    assert!(msg.contains("Screen Recording"), "{msg}");
+    assert_eq!(log(&c).last(), Some(&Rec::Search(msg, 0, None)));
+    c.on_event(ch('x'));
+    assert_eq!(log(&c)[log(&c).len() - 2..], [Rec::Stop, Rec::Hide]);
+}
+
+#[test]
+fn text_moved_shows_message_then_exits() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    visual_with_text(&mut c);
+    c.on_event(ch('s'));
+    let r = c.take_text_request().unwrap();
+    c.on_text(r.generation, Ok(vec![]));
+    assert_eq!(log(&c).last(), Some(&Rec::Search("text moved, selection cancelled".into(), 0, None)));
+    assert!(log(&c).iter().any(|r| matches!(r, Rec::Mouse(steps, _) if matches!(steps.last(), Some(MouseStep::Up(_))))));
+    c.on_event(ch('x'));
+    assert_eq!(log(&c).last(), Some(&Rec::Hide));
+}
+
+#[test]
+fn scroll_v_starts_visual_on_pane() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Scroll);
+    c.on_event(ch('v'));
+    let req = c.take_text_request().expect("a read");
+    assert_eq!(req.area, Rect { x: 0., y: 0., w: 800., h: 600. });
+    assert_eq!(log(&c).iter().filter(|r| **r == Rec::Start).count(), 1, "capture keeps running");
 }

@@ -17,10 +17,22 @@ pub enum Prefer {
     Click,
 }
 
+/// The key a terminal wants held so a drag selects text even when the program inside
+/// it has taken the mouse (vim, tmux, htop).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SelectModifier {
+    None,
+    Shift,
+    Option,
+    Fn,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Default)]
 #[serde(default)]
 pub struct AppConfig {
     pub prefer: Prefer,
+    pub select_modifier: Option<SelectModifier>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -100,6 +112,19 @@ impl Config {
         self.hint.alphabet.chars().collect()
     }
 
+    /// The configured modifier for `app_id`, else the known default for its terminal.
+    pub fn select_modifier_for(&self, app_id: &str) -> SelectModifier {
+        if let Some(m) = self.apps.get(app_id).and_then(|a| a.select_modifier) {
+            return m;
+        }
+        match app_id {
+            "com.mitchellh.ghostty" | "dev.herdr.app" | "net.kovidgoyal.kitty" | "com.github.wez.wezterm" | "org.alacritty" => SelectModifier::Shift,
+            "com.apple.Terminal" => SelectModifier::Fn,
+            "com.googlecode.iterm2" => SelectModifier::Option,
+            _ => SelectModifier::None,
+        }
+    }
+
     pub fn prefer_for(&self, app_id: &str) -> Prefer {
         self.apps.get(app_id).map_or(Prefer::Press, |a| a.prefer)
     }
@@ -137,6 +162,24 @@ mod tests {
         assert_eq!(c.hint.font_size, 13.0);
         assert_eq!(c.scroll.line, 40.0);
         assert!(w.is_empty());
+    }
+
+    #[test]
+    fn terminals_get_their_select_modifier_by_default() {
+        let (c, _) = Config::parse("");
+        assert_eq!(c.select_modifier_for("com.mitchellh.ghostty"), SelectModifier::Shift);
+        assert_eq!(c.select_modifier_for("dev.herdr.app"), SelectModifier::Shift);
+        assert_eq!(c.select_modifier_for("com.apple.Terminal"), SelectModifier::Fn);
+        assert_eq!(c.select_modifier_for("com.googlecode.iterm2"), SelectModifier::Option);
+        assert_eq!(c.select_modifier_for("com.google.Chrome"), SelectModifier::None);
+    }
+
+    #[test]
+    fn config_overrides_select_modifier() {
+        let (c, w) = Config::parse("[apps.\"com.mitchellh.ghostty\"]\nselect_modifier = \"none\"");
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(c.select_modifier_for("com.mitchellh.ghostty"), SelectModifier::None);
+        assert_eq!(c.prefer_for("com.mitchellh.ghostty"), Prefer::Press);
     }
 
     #[test]

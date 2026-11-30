@@ -1,7 +1,7 @@
 //! The interface each OS backend (macOS now; Hyprland and Windows later) implements.
 //! The core never sees platform handles: elements and scroll areas carry opaque ids
 //! that the backend resolves.
-use vimos_core::{Action, Arrow, Edge, Element, Key, Prefer, Rect, ScrollArea, ScrollAreaId, SearchItem};
+use vimos_core::{Action, Arrow, Edge, Element, Key, MouseStep, Prefer, Rect, ScrollArea, ScrollAreaId, SearchItem, SelectModifier};
 
 pub type Result<T> = std::result::Result<T, PlatformError>;
 
@@ -9,6 +9,8 @@ pub type Result<T> = std::result::Result<T, PlatformError>;
 pub enum PlatformError {
     /// The process lacks the OS permission to read other apps (Accessibility on macOS).
     NotTrusted,
+    /// Reading the screen (visual mode) needs Screen Recording permission.
+    NoScreenRecording,
     NoFocusedWindow,
     Timeout,
     Other(String),
@@ -18,6 +20,9 @@ impl std::fmt::Display for PlatformError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             PlatformError::NotTrusted => write!(f, "vimos doesn't have accessibility permission"),
+            PlatformError::NoScreenRecording => {
+                write!(f, "vimos needs Screen Recording permission (System Settings → Privacy & Security)")
+            }
             PlatformError::NoFocusedWindow => write!(f, "no focused window"),
             PlatformError::Timeout => write!(f, "the app didn't answer in time"),
             PlatformError::Other(s) => write!(f, "{s}"),
@@ -92,6 +97,11 @@ pub trait Platform {
     /// Scrolls search item `id` into view and selects it; returns its new frame.
     fn reveal(&self, id: u64) -> Result<Option<Rect>>;
     fn click_at(&self, x: f64, y: f64, right: bool) -> Result<()>;
+    /// Visual mode: posts these left-button steps, with `modifier` held on each one so
+    /// the app selects text even when a program inside it has taken the mouse.
+    fn mouse(&self, steps: &[MouseStep], modifier: SelectModifier) -> Result<()>;
+    /// Presses Cmd-C and waits for the clipboard to change (`Timeout` after 500 ms).
+    fn copy_selection(&self) -> Result<()>;
     fn overlay(&self) -> &dyn Overlay;
     fn key_capture(&self) -> &dyn KeyCapture;
 }

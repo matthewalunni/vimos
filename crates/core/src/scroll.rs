@@ -29,6 +29,8 @@ pub enum ScrollOutcome {
     Arrow { area: ScrollAreaId, arrow: Arrow },
     /// `/`: start an nvim-like search in `area`.
     StartSearch { area: ScrollAreaId },
+    /// `v`/`V`: start visual mode on this pane (`V`: whole lines).
+    Visual { area: ScrollAreaId, linewise: bool },
     /// Several large panes: show these labels and wait for one to be typed.
     Picking { labels: Vec<(String, ScrollAreaId)>, typed: String },
     /// Outline `area`; it's the one that will scroll.
@@ -107,6 +109,8 @@ impl ScrollMode {
                         self.current()
                     }
                     Key::Char { c: 'G', .. } | Key::Char { c: 'g', shift: true } => ScrollOutcome::ScrollTo { area: id, edge: Edge::Bottom },
+                    Key::Char { c: 'V', .. } | Key::Char { c: 'v', shift: true } => ScrollOutcome::Visual { area: id, linewise: true },
+                    Key::Char { c: 'v', .. } => ScrollOutcome::Visual { area: id, linewise: false },
                     Key::Char { c, .. } => match c {
                         'g' if was_g => ScrollOutcome::ScrollTo { area: id, edge: Edge::Top },
                         'g' => {
@@ -205,6 +209,14 @@ mod tests {
         assert_eq!(m.on_key(ch('k')), arrow(Arrow::Up));
         assert_eq!(m.on_key(ch('h')), arrow(Arrow::Left));
         assert_eq!(m.on_key(ch('l')), arrow(Arrow::Right));
+    }
+
+    #[test]
+    fn v_and_shift_v_start_visual() {
+        let mut m = active_on(1);
+        assert_eq!(m.on_key(ch('v')), ScrollOutcome::Visual { area: ScrollAreaId(1), linewise: false });
+        let mut m = active_on(1);
+        assert_eq!(m.on_key(Key::Char { c: 'v', shift: true }), ScrollOutcome::Visual { area: ScrollAreaId(1), linewise: true });
     }
 
     #[test]

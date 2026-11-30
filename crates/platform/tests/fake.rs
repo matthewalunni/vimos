@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use vimos_core::{Action, Arrow, Edge, SearchItem, Element, ElementId, HintMode, HintOutcome, Key, Prefer, Rect, Role, ScrollArea, ScrollAreaId};
+use vimos_core::{Action, Arrow, Edge, Element, ElementId, HintMode, HintOutcome, Key, MouseStep, Prefer, Rect, Role, ScrollArea, ScrollAreaId, SearchItem, SelectModifier};
 use std::sync::{Arc, Mutex};
 use vimos_platform::{CaptureEvent, KeyCapture, Overlay, Platform, Result, WindowInfo};
 
@@ -69,6 +69,12 @@ impl Platform for FakePlatform {
         Ok(None)
     }
     fn click_at(&self, _: f64, _: f64, _: bool) -> Result<()> {
+        Ok(())
+    }
+    fn mouse(&self, _: &[MouseStep], _: SelectModifier) -> Result<()> {
+        Ok(())
+    }
+    fn copy_selection(&self) -> Result<()> {
         Ok(())
     }
     fn overlay(&self) -> &dyn Overlay {
