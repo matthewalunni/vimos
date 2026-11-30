@@ -217,7 +217,8 @@ git pull && ./scripts/install-macos.sh
 ## Hotkeys and keys
 
 **Settings.** Click the vimos icon in the menu bar and choose Settings…, or run
-`vimos settings`. The sidebar has General, Hint, Scroll, Visual and Grid. General has the
+`vimos settings`. Opening Vimos.app (in `~/Applications`, or from Spotlight) opens
+Settings too, and starts vimos again if it was quit. The sidebar has General, Hint, Scroll, Visual and Grid. General has the
 permission steps. Each mode page has its hotkey and every key of that mode. Click a
 field, then press the new key. A clash shows in red, and Restore defaults puts the
 original keys back. Every key except `Esc` can be changed.
@@ -372,6 +373,8 @@ A missing or broken config falls back to defaults; `vimos doctor` shows any warn
   running, check `~/Library/Logs/vimos.log`: it says when it's waiting for Accessibility
   permission. Then try `vimos hint` in a terminal. If that works, the hotkey is the
   problem: check it in Settings.
+- **vimos was quit, or the menu bar icon is hidden.** Open Vimos.app: it starts vimos
+  again and opens Settings.
 - **"In use by another app" in Settings, or in `vimos doctor`.** Another app already holds
   that hotkey, and macOS won't give it to vimos. Pick another key in Settings, or free it
   in the other app.

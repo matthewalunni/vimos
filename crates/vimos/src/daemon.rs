@@ -7,13 +7,15 @@ use crate::controller::{Command, Controller};
 use crate::ipc;
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchTime};
-use objc2::MainThreadMarker;
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace,
-    NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSRunningApplication,
+    NSWorkspace, NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
     NSWorkspaceDidLaunchApplicationNotification,
 };
-use objc2_foundation::{NSNotification, NSOperationQueue};
+use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSOperationQueue};
 use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -21,7 +23,7 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
-use vimos_core::{Config, ConfigDoc, Edit, HINT_IDLE_TIMEOUT, Hotkeys, PageId};
+use vimos_core::{Config, ConfigDoc, Edit, HINT_IDLE_TIMEOUT, Hotkey, Hotkeys, PageId};
 use vimos_macos::hotkeys::{HotkeyRegistry, hotkey_list, status_lines};
 use vimos_macos::platform::MacPlatform;
 use vimos_macos::settings::{SettingsHost, SettingsWindow};
@@ -112,6 +114,36 @@ fn last_settings_page() -> PageId {
     })
 }
 
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements; `AppDelegate` doesn't implement
+    // Drop.
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "VimosAppDelegate"]
+    struct AppDelegate;
+
+    // SAFETY: `NSObjectProtocol` has no safety requirements.
+    unsafe impl NSObjectProtocol for AppDelegate {}
+
+    // SAFETY: the method below matches its declaration in `NSApplicationDelegate`.
+    unsafe impl NSApplicationDelegate for AppDelegate {
+        /// Opening Vimos.app while the daemon runs: macOS hands the open to this running
+        /// copy instead of starting another, so show Settings, as a fresh open would.
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn should_handle_reopen(&self, _sender: &NSApplication, _visible: bool) -> bool {
+            open_settings(last_settings_page());
+            false
+        }
+    }
+);
+
+impl AppDelegate {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(());
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
 /// The Settings window's way into the daemon (main thread only).
 struct DaemonHost;
 
@@ -142,13 +174,13 @@ impl SettingsHost for DaemonHost {
     }
 
     fn resume_hotkeys(&self) -> Vec<(u32, bool)> {
-        let results = HOTKEYS.with(|cell| {
+        let (results, keys) = HOTKEYS.with(|cell| {
             cell.borrow_mut()
                 .as_mut()
-                .map(HotkeyRegistry::resume)
+                .map(|reg| (reg.resume(), reg.keys().to_vec()))
                 .unwrap_or_default()
         });
-        HOTKEY_STATUS.with(|s| s.borrow_mut().clone_from(&results));
+        record_hotkey_status(&results, &keys);
         results
     }
 
@@ -249,11 +281,11 @@ fn hotkey_command(id: u32) -> Option<Command> {
     }
 }
 
-/// (Re)registers the global hotkeys (main thread) and rewrites the status file for
-/// `vimos doctor`: one line per refused hotkey, removed when there are none.
+/// (Re)registers the global hotkeys (main thread) and records how that went. While a
+/// Settings field is recording they're only remembered, and recorded once it ends.
 fn register_hotkeys(hotkeys: &Hotkeys) {
     let keys = hotkey_list(hotkeys);
-    let results = HOTKEYS.with(|cell| {
+    let (results, suspended) = HOTKEYS.with(|cell| {
         let mut reg = cell.borrow_mut();
         let reg = reg.get_or_insert_with(|| {
             HotkeyRegistry::new(Box::new(|id| {
@@ -262,10 +294,18 @@ fn register_hotkeys(hotkeys: &Hotkeys) {
                 }
             }))
         });
-        reg.register(&keys)
+        (reg.register(&keys), reg.is_suspended())
     });
-    HOTKEY_STATUS.with(|s| s.borrow_mut().clone_from(&results));
-    let lines = status_lines(&results, &keys);
+    if !suspended {
+        record_hotkey_status(&results, &keys);
+    }
+}
+
+/// Keeps what the system said to each hotkey, for Settings, and rewrites the status file
+/// for `vimos doctor`: one line per refused hotkey, removed when there are none.
+fn record_hotkey_status(results: &[(u32, bool)], keys: &[(u32, Hotkey)]) {
+    HOTKEY_STATUS.with(|s| *s.borrow_mut() = results.to_vec());
+    let lines = status_lines(results, keys);
     for l in &lines {
         eprintln!("vimos: {l}");
     }
@@ -346,10 +386,19 @@ fn settings_window_open() -> bool {
     })
 }
 
-/// Delay before trust poll number `attempt` (0-based): every 2 s for the first minute,
-/// then every 15 s; always 15 s once re-exec'ing is off the table (`in_process`).
-fn poll_interval(attempt: u32, in_process: bool) -> Duration {
-    Duration::from_secs(if attempt < 30 && !in_process { 2 } else { 15 })
+/// How often the trust poll wakes to see whether a check is due.
+const POLL_TICK: Duration = Duration::from_secs(2);
+
+/// Delay before trust poll number `attempt` (0-based): every 2 s while the Settings window
+/// is open (the user is likely granting it right now) and for the first minute, then every
+/// 15 s; 15 s too once re-exec'ing is off the table (`in_process`), unless Settings is open.
+fn poll_interval(attempt: u32, in_process: bool, settings_open: bool) -> Duration {
+    let fast = settings_open || (attempt < 30 && !in_process);
+    if fast {
+        POLL_TICK
+    } else {
+        Duration::from_secs(15)
+    }
 }
 
 /// The restart count from `VIMOS_REEXECED`: 0 when unset; a value that isn't a number
@@ -459,6 +508,9 @@ struct Poll {
     attempt: u32,
     /// An in-process attempt already failed and said so: don't repeat it every poll.
     logged_failure: bool,
+    /// Time since the last check, in `POLL_TICK`s: the poll wakes every tick so opening
+    /// Settings speeds it up at once, not after a 15 s wait.
+    waited: Duration,
 }
 
 /// Without Accessibility permission the controller can't be built. Since macOS caches the
@@ -466,11 +518,15 @@ struct Poll {
 /// `vimos trusted` child is asked on a timer (off the main thread), and once it says yes
 /// this process replaces itself with a fresh copy of the daemon. After `MAX_RESTARTS`
 /// re-execs it builds the controller in-process instead, polling until that works.
-fn poll_for_trust(poll: Poll) {
-    let in_process = on_trusted(poll.restarts, poll.exe.is_some()) == OnTrusted::StartInProcess;
-    let delay = poll_interval(poll.attempt, in_process);
-    let when = DispatchTime::try_from(delay).unwrap_or(DispatchTime::NOW);
+fn poll_for_trust(mut poll: Poll) {
+    let when = DispatchTime::try_from(POLL_TICK).unwrap_or(DispatchTime::NOW);
     let _ = DispatchQueue::main().after(when, move || {
+        poll.waited += POLL_TICK;
+        let in_process = on_trusted(poll.restarts, poll.exe.is_some()) == OnTrusted::StartInProcess;
+        if poll.waited < poll_interval(poll.attempt, in_process, settings_window_open()) {
+            return poll_for_trust(poll);
+        }
+        poll.waited = Duration::ZERO;
         std::thread::spawn(move || {
             let granted = poll.exe.as_ref().is_none_or(|exe| {
                 std::process::Command::new(exe)
@@ -532,6 +588,9 @@ pub fn run() -> Result<(), String> {
     }
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    // The application holds its delegate weakly; this one lives as long as `run`.
+    let delegate = AppDelegate::new(mtm);
+    app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
 
     let config = load_config();
     match ipc::listen(|command| DispatchQueue::main().exec_async(move || on_command(command))) {
@@ -598,6 +657,7 @@ pub fn run() -> Result<(), String> {
             restarts,
             attempt: 0,
             logged_failure: false,
+            waited: Duration::ZERO,
         });
     }
 
@@ -648,6 +708,7 @@ pub fn run() -> Result<(), String> {
     );
     app.run();
     drop(tokens);
+    drop(delegate);
     Ok(())
 }
 
@@ -657,16 +718,23 @@ mod tests {
 
     #[test]
     fn polls_every_2s_for_a_minute_then_every_15s() {
-        assert_eq!(poll_interval(0, false), Duration::from_secs(2));
-        assert_eq!(poll_interval(29, false), Duration::from_secs(2));
-        assert_eq!(poll_interval(30, false), Duration::from_secs(15));
-        assert_eq!(poll_interval(500, false), Duration::from_secs(15));
+        assert_eq!(poll_interval(0, false, false), Duration::from_secs(2));
+        assert_eq!(poll_interval(29, false, false), Duration::from_secs(2));
+        assert_eq!(poll_interval(30, false, false), Duration::from_secs(15));
+        assert_eq!(poll_interval(500, false, false), Duration::from_secs(15));
     }
 
     #[test]
     fn in_process_polls_every_15s() {
-        assert_eq!(poll_interval(0, true), Duration::from_secs(15));
-        assert_eq!(poll_interval(30, true), Duration::from_secs(15));
+        assert_eq!(poll_interval(0, true, false), Duration::from_secs(15));
+        assert_eq!(poll_interval(30, true, false), Duration::from_secs(15));
+    }
+
+    #[test]
+    fn polls_every_2s_while_settings_is_open() {
+        assert_eq!(poll_interval(500, false, true), Duration::from_secs(2));
+        assert_eq!(poll_interval(0, true, true), Duration::from_secs(2));
+        assert_eq!(poll_interval(30, true, true), POLL_TICK);
     }
 
     #[test]

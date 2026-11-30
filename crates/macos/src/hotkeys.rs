@@ -141,11 +141,37 @@ extern "C" fn on_hotkey(
     NO_ERR
 }
 
+/// Which hotkeys should be registered with the system, apart from Carbon so it can be
+/// tested. While suspended (a Settings field is recording) new keys are only remembered.
+#[derive(Debug, Default)]
+struct Wanted {
+    keys: Vec<(u32, Hotkey)>,
+    suspended: bool,
+}
+
+impl Wanted {
+    /// Stores `keys`; the ones to register now, `None` while suspended.
+    fn set(&mut self, keys: &[(u32, Hotkey)]) -> Option<Vec<(u32, Hotkey)>> {
+        self.keys = keys.to_vec();
+        (!self.suspended).then(|| self.keys.clone())
+    }
+
+    fn suspend(&mut self) {
+        self.suspended = true;
+    }
+
+    /// Ends a suspension: the keys to register again.
+    fn resume(&mut self) -> Vec<(u32, Hotkey)> {
+        self.suspended = false;
+        self.keys.clone()
+    }
+}
+
 /// The daemon's global hotkeys. Create and use on the main thread only.
 pub struct HotkeyRegistry {
     handler: EventHandlerRef,
     on_fire: *mut OnFire,
-    keys: Vec<(u32, Hotkey)>,
+    wanted: Wanted,
     registered: Vec<EventHotKeyRef>,
 }
 
@@ -176,29 +202,51 @@ impl HotkeyRegistry {
         HotkeyRegistry {
             handler,
             on_fire,
-            keys: Vec::new(),
+            wanted: Wanted::default(),
             registered: Vec::new(),
         }
     }
 
     /// Replaces every registered hotkey with `keys`. `false` = the system refused that one.
+    /// While suspended they're only remembered (and the result is empty) until `resume`.
     pub fn register(&mut self, keys: &[(u32, Hotkey)]) -> Vec<(u32, bool)> {
-        self.keys = keys.to_vec();
-        self.resume()
+        match self.wanted.set(keys) {
+            Some(keys) => self.register_all(&keys),
+            None => Vec::new(),
+        }
     }
 
-    /// Unregisters every hotkey but remembers them for `resume`.
+    /// Unregisters every hotkey until `resume`; `register` meanwhile only remembers keys.
     pub fn suspend(&mut self) {
+        self.wanted.suspend();
+        self.unregister_all();
+    }
+
+    /// Registers the hotkeys last passed to `register` again.
+    pub fn resume(&mut self) -> Vec<(u32, bool)> {
+        let keys = self.wanted.resume();
+        self.register_all(&keys)
+    }
+
+    /// True between `suspend` and `resume`.
+    pub fn is_suspended(&self) -> bool {
+        self.wanted.suspended
+    }
+
+    /// The hotkeys last passed to `register`, registered or not.
+    pub fn keys(&self) -> &[(u32, Hotkey)] {
+        &self.wanted.keys
+    }
+
+    fn unregister_all(&mut self) {
         for r in self.registered.drain(..) {
             // SAFETY: `r` came from a successful `RegisterEventHotKey` and is dropped here.
             unsafe { UnregisterEventHotKey(r) };
         }
     }
 
-    /// Registers the hotkeys last passed to `register` again.
-    pub fn resume(&mut self) -> Vec<(u32, bool)> {
-        self.suspend();
-        let keys = self.keys.clone();
+    fn register_all(&mut self, keys: &[(u32, Hotkey)]) -> Vec<(u32, bool)> {
+        self.unregister_all();
         keys.iter()
             .map(|&(id, h)| (id, self.register_one(id, h)))
             .collect()
@@ -246,7 +294,7 @@ impl HotkeyRegistry {
 
 impl Drop for HotkeyRegistry {
     fn drop(&mut self) {
-        self.suspend();
+        self.unregister_all();
         // SAFETY: once the handler is removed nothing reads `on_fire`, so it can be freed.
         unsafe {
             if !self.handler.is_null() {
@@ -294,6 +342,21 @@ mod tests {
         let ids: Vec<u32> = hotkey_list(&hk).iter().map(|&(id, _)| id).collect();
         assert_eq!(ids, vec![1, 3, 4]);
         assert_eq!(hotkey_list(&hk)[0].1, h("option+;"));
+    }
+
+    #[test]
+    fn keys_set_while_suspended_wait_for_resume() {
+        let mut w = Wanted::default();
+        let a = [(1, h("option+;"))];
+        let b = [(1, h("option+j")), (2, h("option+."))];
+        assert_eq!(w.set(&a), Some(a.to_vec()));
+        w.suspend();
+        // A reload or a save during a recording: remembered, not registered.
+        assert_eq!(w.set(&b), None);
+        assert_eq!(w.keys, b.to_vec());
+        assert_eq!(w.resume(), b.to_vec());
+        // Resumed: registers at once again.
+        assert_eq!(w.set(&a), Some(a.to_vec()));
     }
 
     /// Talks to the real window server: run by hand with `--ignored`.
