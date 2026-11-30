@@ -16,12 +16,14 @@ use std::cell::RefCell;
 use std::ptr::NonNull;
 use std::sync::Arc;
 use std::time::Duration;
-use vimos_core::{Config, HINT_IDLE_TIMEOUT};
+use vimos_core::{Config, HINT_IDLE_TIMEOUT, Hotkeys};
+use vimos_macos::hotkeys::{HotkeyRegistry, hotkey_list, status_lines};
 use vimos_macos::platform::MacPlatform;
 use vimos_platform::CaptureEvent;
 
 thread_local! {
     static CONTROLLER: RefCell<Option<Controller<MacPlatform>>> = const { RefCell::new(None) };
+    static HOTKEYS: RefCell<Option<HotkeyRegistry>> = const { RefCell::new(None) };
 }
 
 /// Runs `f` on the controller (main thread only), then re-arms the hint idle timer.
@@ -71,10 +73,58 @@ fn load_config() -> Config {
 
 fn handle(c: &mut Controller<MacPlatform>, command: Command) {
     if command == Command::Reload {
-        c.set_config(load_config());
+        let config = load_config();
+        register_hotkeys(&config.hotkeys);
+        c.set_config(config);
         eprintln!("vimos: config reloaded");
     }
     c.command(command);
+}
+
+/// Hotkey id (see `vimos_macos::hotkeys`) → the socket command it stands for.
+fn hotkey_command(id: u32) -> Option<Command> {
+    match id {
+        1 => Some(Command::Hint),
+        2 => Some(Command::Scroll),
+        3 => Some(Command::Grid),
+        4 => Some(Command::Visual),
+        _ => None,
+    }
+}
+
+/// (Re)registers the global hotkeys (main thread) and rewrites the status file for
+/// `vimos doctor`: one line per refused hotkey, removed when there are none.
+fn register_hotkeys(hotkeys: &Hotkeys) {
+    let keys = hotkey_list(hotkeys);
+    let results = HOTKEYS.with(|cell| {
+        let mut reg = cell.borrow_mut();
+        let reg = reg.get_or_insert_with(|| {
+            HotkeyRegistry::new(Box::new(|id| {
+                if let Some(command) = hotkey_command(id) {
+                    DispatchQueue::main()
+                        .exec_async(move || with_controller(move |c| handle(c, command)));
+                }
+            }))
+        });
+        reg.register(&keys)
+    });
+    let lines = status_lines(&results, &keys);
+    for l in &lines {
+        eprintln!("vimos: {l}");
+    }
+    let path = ipc::status_path();
+    let written = if lines.is_empty() {
+        match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    } else {
+        std::fs::create_dir_all(path.parent().unwrap_or(&path))
+            .and_then(|()| std::fs::write(&path, lines.join("\n") + "\n"))
+    };
+    if let Err(e) = written {
+        eprintln!("vimos: can't update {}: {e}", path.display());
+    }
 }
 
 /// The pid of the app a workspace notification is about.
@@ -143,6 +193,7 @@ pub fn run() -> Result<(), String> {
     let sink = Arc::new(|e: CaptureEvent| {
         DispatchQueue::main().exec_async(move || with_controller(move |c| c.on_event(e)))
     });
+    let hotkeys = config.hotkeys.clone();
     CONTROLLER.with(|cell| *cell.borrow_mut() = Some(Controller::new(platform, config, sink)));
 
     match ipc::listen(|command| {
@@ -161,6 +212,9 @@ pub fn run() -> Result<(), String> {
             ));
         }
     }
+
+    // Only once the socket is ours, so a duplicate daemon can't touch the status file.
+    register_hotkeys(&hotkeys);
 
     let center = NSWorkspace::sharedWorkspace().notificationCenter();
     let main_queue = NSOperationQueue::mainQueue();

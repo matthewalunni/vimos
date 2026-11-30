@@ -4,11 +4,20 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
-pub fn socket_path() -> PathBuf {
+fn cache_dir() -> PathBuf {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/tmp"));
-    home.join("Library/Caches/vimos/vimos.sock")
+    home.join("Library/Caches/vimos")
+}
+
+pub fn socket_path() -> PathBuf {
+    cache_dir().join("vimos.sock")
+}
+
+/// Problems the running daemon reports to `vimos doctor`, one per line (absent = none).
+pub fn status_path() -> PathBuf {
+    cache_dir().join("status")
 }
 
 pub fn parse_command(line: &str) -> Option<Command> {

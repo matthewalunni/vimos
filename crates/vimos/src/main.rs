@@ -72,10 +72,21 @@ fn doctor() -> i32 {
             " (not created, using defaults)"
         }
     );
-    for w in &warnings {
+    // Hotkeys the running daemon couldn't register (a stale file from a dead daemon is ignored).
+    let status = if running {
+        std::fs::read_to_string(ipc::status_path()).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let refused: Vec<&str> = status.lines().filter(|l| !l.trim().is_empty()).collect();
+    for w in warnings
+        .iter()
+        .map(String::as_str)
+        .chain(refused.iter().copied())
+    {
         println!("  warning: {w}");
     }
-    i32::from(!(running && warnings.is_empty()))
+    i32::from(!(running && warnings.is_empty() && refused.is_empty()))
 }
 
 /// Debug: scan the frontmost app's window after a delay (or a given pid's window) and
