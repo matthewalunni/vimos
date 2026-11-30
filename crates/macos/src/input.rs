@@ -89,6 +89,13 @@ pub fn mouse(steps: &[MouseStep], modifier: SelectModifier) {
         let (kind, at) = match *step {
             MouseStep::Down(p) => {
                 move_to(CGPoint::new(p.x, p.y));
+                if key.is_some() {
+                    // A press with Shift held extends a selection left over from before
+                    // (Ghostty, Herdr) instead of starting a new one. A plain click first
+                    // clears it; inside vim/tmux it only moves their cursor there.
+                    post_mouse(CGEventType::LeftMouseDown, CGPoint::new(p.x, p.y), CGMouseButton::Left);
+                    post_mouse(CGEventType::LeftMouseUp, CGPoint::new(p.x, p.y), CGMouseButton::Left);
+                }
                 (CGEventType::LeftMouseDown, p)
             }
             MouseStep::Drag(p) => (CGEventType::LeftMouseDragged, p),
