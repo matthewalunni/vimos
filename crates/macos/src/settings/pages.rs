@@ -7,14 +7,14 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSButton, NSColor, NSFont, NSLayoutAttribute, NSStackView, NSStackViewGravity, NSTextField,
-    NSUserInterfaceLayoutOrientation, NSView,
+    NSButton, NSColor, NSFont, NSLayoutAttribute, NSStackView, NSStackViewGravity, NSTextAlignment,
+    NSTextField, NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
 use std::rc::{Rc, Weak};
 use vimos_core::{
     Config, ConfigDoc, Edit, PageId, Row, RowKind, clash_note, clashes_after, page_model,
-    parse_font_size, restore_defaults,
+    page_warnings, parse_font_size, restore_clashes, restore_defaults, restore_note,
 };
 
 const FIELD_WIDTH: f64 = 140.0;
@@ -43,7 +43,10 @@ struct State {
     host: Rc<dyn SettingsHost>,
     rows: Vec<RowUi>,
     restore: Retained<NSButton>,
-    /// Under the title: a config that can't be read or parsed.
+    /// Under Restore defaults: why it didn't restore.
+    restore_note: Retained<NSTextField>,
+    /// Under the title: a config that can't be read or parsed (red), or what this page fell
+    /// back to the defaults for (orange).
     error: Retained<NSTextField>,
     // Controls hold their target weakly: keep it alive here.
     _target: Retained<PagesTarget>,
@@ -137,12 +140,18 @@ impl ModePage {
             footer.addView_inGravity(&restore, NSStackViewGravity::Trailing);
             view.addArrangedSubview(&footer);
             fill_width(&view, &footer);
+            let restore_note = note_label(mtm);
+            restore_note.setAlignment(NSTextAlignment::Right);
+            view.addArrangedSubview(&restore_note);
+            fill_width(&view, &restore_note);
+            view.setCustomSpacing_afterView(4.0, &footer);
             view.setCustomSpacing_afterView(4.0, &error);
             State {
                 page,
                 host,
                 rows,
                 restore,
+                restore_note,
                 error,
                 _target: target,
             }
@@ -162,11 +171,11 @@ impl ModePage {
 
 impl State {
     fn refresh(&self) {
-        let config = match self.host.config_text().and_then(|text| {
+        let (config, warnings) = match self.host.config_text().and_then(|text| {
             ConfigDoc::parse(&text).map_err(|e| format!("config.toml has an error: {e}"))?;
-            Ok(Config::parse(&text).0)
+            Ok(Config::parse(&text))
         }) {
-            Ok(config) => config,
+            Ok(parsed) => parsed,
             Err(e) => {
                 self.set_enabled(false);
                 set_note(&self.error, Some(&sentence(&e)), red());
@@ -174,7 +183,19 @@ impl State {
             }
         };
         self.set_enabled(true);
-        set_note(&self.error, None, red());
+        set_note(&self.restore_note, None, red());
+        // What this page fell back to the defaults for: shown, but the page stays usable
+        // so the user can fix it here.
+        let fell_back: Vec<String> = page_warnings(self.page, &warnings)
+            .iter()
+            .map(|w| sentence(w))
+            .collect();
+        let fell_back = (!fell_back.is_empty()).then(|| fell_back.join("\n"));
+        set_note(
+            &self.error,
+            fell_back.as_deref(),
+            NSColor::systemOrangeColor(),
+        );
         let model = page_model(self.page, &config);
         let status = self.host.hotkey_status();
         for ui in &self.rows {
@@ -306,18 +327,23 @@ impl State {
         }
     }
 
+    /// Puts the page back to its defaults in one save, unless that would clash with
+    /// another mode's hotkey or keys: then nothing changes and the note says why.
     fn restore_defaults(&self) {
         super::recorder::cancel_active();
-        let mut saved = Ok(());
-        for edit in restore_defaults(self.page) {
-            saved = self.host.apply(edit);
-            if saved.is_err() {
-                break;
-            }
-        }
+        let Some(edit) = restore_defaults(self.page) else {
+            return;
+        };
+        let saved =
+            self.host
+                .config_text()
+                .and_then(|text| match restore_clashes(&text, self.page)? {
+                    clashes if clashes.is_empty() => self.host.apply(edit),
+                    clashes => Err(restore_note(&clashes)),
+                });
         self.refresh();
         if let Err(e) = saved {
-            set_note(&self.error, Some(&sentence(&e)), red());
+            set_note(&self.restore_note, Some(&sentence(&e)), red());
         }
     }
 }

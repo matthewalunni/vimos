@@ -29,7 +29,7 @@ pub use scroll::*;
 pub use search::*;
 pub use settings_model::{
     Edit, HotkeyRow, PageId, PageModel, Row, RowKind, clash_note, clashes_after, display_binding,
-    page_model, parse_font_size, restore_defaults,
+    page_model, page_warnings, parse_font_size, restore_clashes, restore_defaults, restore_note,
 };
 pub use textgrid::*;
 pub use visual::*;

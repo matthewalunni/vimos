@@ -1,7 +1,7 @@
 //! Edits to `config.toml` that leave the user's comments, spacing and
 //! unknown keys alone.
 
-use toml_edit::{DocumentMut, Item, Table, Value};
+use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 
 pub struct ConfigDoc(DocumentMut);
 
@@ -62,13 +62,15 @@ impl ConfigDoc {
     }
 }
 
-fn remove_in(table: &mut Table, path: &[&str], key: &str) {
+/// Inline tables (`keys = { scroll = { down = "m" } }`) and dotted keys are walked like
+/// `[headers]`, so a key is found however the user wrote its table.
+fn remove_in(table: &mut dyn TableLike, path: &[&str], key: &str) {
     match path.split_first() {
         None => {
             table.remove(key);
         }
         Some((head, rest)) => {
-            let Some(child) = table.get_mut(head).and_then(Item::as_table_mut) else {
+            let Some(child) = table.get_mut(head).and_then(Item::as_table_like_mut) else {
                 return;
             };
             remove_in(child, rest, key);
@@ -170,5 +172,29 @@ mod tests {
     #[test]
     fn invalid_toml_is_an_error_not_a_wipe() {
         assert!(ConfigDoc::parse("[hint\n").is_err());
+    }
+
+    #[test]
+    fn remove_reaches_into_inline_tables() {
+        let mut d =
+            ConfigDoc::parse("mystery = 1\nkeys = { scroll = { down = \"m\", up = \"i\" } }\n")
+                .unwrap();
+        d.remove(&["keys", "scroll"], "down");
+        let out = d.to_string();
+        assert!(!out.contains("down"), "{out}");
+        assert!(out.contains("up = \"i\""), "{out}");
+        d.remove(&["keys", "scroll"], "up");
+        assert_eq!(
+            d.to_string().trim(),
+            "mystery = 1",
+            "emptied inline tables go too"
+        );
+    }
+
+    #[test]
+    fn remove_reaches_into_an_inline_table_under_a_header() {
+        let mut d = ConfigDoc::parse("[keys]\nvisual = { copy = \"c\" }\n").unwrap();
+        d.remove(&["keys", "visual"], "copy");
+        assert!(!d.to_string().contains("copy"), "{}", d.to_string());
     }
 }

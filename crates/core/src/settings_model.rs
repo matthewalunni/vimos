@@ -71,6 +71,8 @@ pub enum Edit {
         table: Vec<String>,
         keys: Vec<String>,
     },
+    /// Several edits, made in order and saved as one write.
+    Batch(Vec<Edit>),
 }
 
 fn owned(table: &[&str]) -> Vec<String> {
@@ -113,6 +115,11 @@ impl Edit {
     pub fn apply_to(&self, text: &str) -> Result<String, String> {
         let mut doc =
             ConfigDoc::parse(text).map_err(|e| format!("config.toml has an error: {e}"))?;
+        self.apply_in(&mut doc);
+        Ok(doc.to_string())
+    }
+
+    fn apply_in(&self, doc: &mut ConfigDoc) {
         fn path(t: &[String]) -> Vec<&str> {
             t.iter().map(String::as_str).collect()
         }
@@ -125,8 +132,12 @@ impl Edit {
                     doc.remove(&path(table), key);
                 }
             }
+            Edit::Batch(edits) => {
+                for e in edits {
+                    e.apply_in(doc);
+                }
+            }
         }
-        Ok(doc.to_string())
     }
 }
 
@@ -354,16 +365,15 @@ pub fn display_binding(b: &Binding) -> String {
         .join(" ")
 }
 
-/// The edits that put `page` back to its defaults: its hotkey and its keys.
-pub fn restore_defaults(page: PageId) -> Vec<Edit> {
+/// The edit that puts `page` back to its defaults: its hotkey and its keys, in one write.
+/// `None` for General, which has nothing to restore.
+pub fn restore_defaults(page: PageId) -> Option<Edit> {
     fn names<A: KeyAction>() -> Vec<&'static str> {
         A::ALL.iter().map(|a| a.name()).collect()
     }
-    let Some((hotkey, _)) = hotkey_of(page) else {
-        return Vec::new();
-    };
+    let (hotkey, _) = hotkey_of(page)?;
     let (table, keys) = match page {
-        PageId::General => return Vec::new(),
+        PageId::General => return None,
         PageId::Hint => (HINT, vec!["alphabet", "font_size"]),
         PageId::Scroll => (SCROLL, names::<ScrollAction>()),
         PageId::Visual => (VISUAL, names::<VisualAction>()),
@@ -373,7 +383,105 @@ pub fn restore_defaults(page: PageId) -> Vec<Edit> {
             k
         }),
     };
-    vec![Edit::remove(HOTKEYS, &[hotkey]), Edit::remove(table, &keys)]
+    Some(Edit::Batch(vec![
+        Edit::remove(HOTKEYS, &[hotkey]),
+        Edit::remove(table, &keys),
+    ]))
+}
+
+/// Every clash in `config`, in every mode and between the hotkeys.
+fn all_clashes(config: &Config) -> Vec<Clash> {
+    let keys = &config.keys;
+    let mut out = scroll_clashes(&keys.scroll);
+    out.extend(visual_clashes(&keys.visual, &config.alphabet()));
+    out.extend(grid_clashes(&keys.grid));
+    out.extend(hotkey_clashes(&config.hotkeys));
+    out
+}
+
+/// Whether `clash` involves something on `page`, so restoring `page` would leave it
+/// clashing (and falling back to the defaults).
+fn clash_on_page(page: PageId, clash: &Clash) -> bool {
+    let hint_letter = |s: &str| s.starts_with("Hint letter");
+    match (page, clash.mode) {
+        (_, "hotkeys") => {
+            hotkey_of(page).is_some_and(|(name, _)| clash.a == name || clash.b == name)
+        }
+        (PageId::Scroll, "scroll") | (PageId::Visual, "visual") | (PageId::Grid, "grid") => true,
+        // The alphabet meets visual `search`.
+        (PageId::Hint, "visual") => hint_letter(&clash.a) || hint_letter(&clash.b),
+        _ => false,
+    }
+}
+
+/// The clashes restoring `page` would leave on it, checked against `config.toml` as it is
+/// (`text`) with every change of the restore made. Empty means it's safe to save. `Err`
+/// when the file doesn't parse.
+pub fn restore_clashes(text: &str, page: PageId) -> Result<Vec<Clash>, String> {
+    let Some(edit) = restore_defaults(page) else {
+        return Ok(Vec::new());
+    };
+    let (config, _) = Config::parse_unchecked(&edit.apply_to(text)?);
+    Ok(all_clashes(&config)
+        .into_iter()
+        .filter(|c| clash_on_page(page, c))
+        .collect())
+}
+
+/// The red line under Restore defaults when restoring would clash.
+pub fn restore_note(clashes: &[Clash]) -> String {
+    let Some(c) = clashes.first() else {
+        return String::new();
+    };
+    let shown = parse_hotkey(&c.key)
+        .ok()
+        .flatten()
+        .map_or_else(|| c.key.clone(), |h| hotkey_symbols(&h));
+    if c.mode == "hotkeys" {
+        format!(
+            "Not restored: the {} and {} hotkeys would both be {shown}. Change one of them first.",
+            capitalized(&c.a),
+            capitalized(&c.b)
+        )
+    } else {
+        format!(
+            "Not restored: \u{201c}{}\u{201d} and \u{201c}{}\u{201d} would both be on {}. Change one of them first.",
+            c.a, c.b, c.key
+        )
+    }
+}
+
+/// The lines of `warnings` (from `Config::parse`) about `page`: what it fell back on and
+/// why. Problems with the whole file or all hotkeys go on every mode page.
+pub fn page_warnings(page: PageId, warnings: &[String]) -> Vec<String> {
+    let Some((hotkey, _)) = hotkey_of(page) else {
+        return Vec::new();
+    };
+    let everywhere = |w: &str| {
+        w.starts_with("config is not valid TOML")
+            || w.starts_with("hotkeys: ")
+            || w.starts_with("hotkeys must be a table")
+    };
+    let keys_table = |w: &str| w.starts_with("keys must be a table");
+    let mine = |w: &str| {
+        let hk = format!("hotkeys.{hotkey}");
+        let hotkey_line = w
+            .strip_prefix(hk.as_str())
+            .is_some_and(|rest| rest.starts_with(':') || rest.starts_with(' '));
+        hotkey_line
+            || match page {
+                PageId::General => false,
+                PageId::Hint => w.starts_with("hint.") || w.contains("Hint letter"),
+                PageId::Scroll => w.starts_with("keys.scroll") || w.starts_with("scroll: "),
+                PageId::Visual => w.starts_with("keys.visual") || w.starts_with("visual: "),
+                PageId::Grid => w.starts_with("keys.grid") || w.starts_with("grid: "),
+            }
+    };
+    warnings
+        .iter()
+        .filter(|w| everywhere(w) || (page != PageId::Hint && keys_table(w)) || mine(w))
+        .cloned()
+        .collect()
 }
 
 /// Why `value` can't go in `table.key`, if it can't. For `cells`, the letters (repeats
@@ -640,10 +748,10 @@ mod tests {
     #[test]
     fn remove_takes_only_the_named_keys() {
         let text = "[keys.scroll]\ndown = \"m\"\nmystery = 1\n[hotkeys]\nscroll = \"cmd+k\"\nhint = \"cmd+j\"\n";
-        let mut out = text.to_string();
-        for e in restore_defaults(PageId::Scroll) {
-            out = e.apply_to(&out).unwrap();
-        }
+        let out = restore_defaults(PageId::Scroll)
+            .unwrap()
+            .apply_to(text)
+            .unwrap();
         assert!(!out.contains("down"), "{out}");
         assert!(!out.contains("scroll = "), "{out}");
         assert!(out.contains("mystery = 1"), "{out}");
@@ -658,12 +766,10 @@ mod tests {
             [keys.grid]\ncells = \"abcdefghi\"\nclick = \"enter\"\n";
         let mut out = text.to_string();
         for p in [PageId::Hint, PageId::Scroll, PageId::Visual, PageId::Grid] {
-            for e in restore_defaults(p) {
-                out = e.apply_to(&out).unwrap();
-            }
+            out = restore_defaults(p).unwrap().apply_to(&out).unwrap();
         }
         assert_eq!(out.trim(), "", "{out}");
-        assert!(restore_defaults(PageId::General).is_empty());
+        assert!(restore_defaults(PageId::General).is_none());
     }
 
     #[test]
@@ -732,5 +838,118 @@ mod tests {
         assert!(parse_font_size("0").is_err());
         assert!(parse_font_size("big").is_err());
         assert!(parse_font_size("NaN").is_err());
+    }
+
+    #[test]
+    fn restore_is_one_batch_applied_in_one_go() {
+        let edit = restore_defaults(PageId::Visual).unwrap();
+        let Edit::Batch(parts) = &edit else {
+            panic!("not a batch: {edit:?}");
+        };
+        assert_eq!(parts.len(), 2);
+        let text = "[hotkeys]\nvisual = \"option+b\"\n[keys.visual]\ncopy = \"c\"\n";
+        assert_eq!(edit.apply_to(text).unwrap().trim(), "");
+        // A broken file refuses the whole batch: nothing half-done.
+        assert!(edit.apply_to("[hint\n").is_err());
+    }
+
+    #[test]
+    fn restore_reaches_inline_tables() {
+        let text = "keys = { scroll = { down = \"m\" } }\nhotkeys = { scroll = \"cmd+k\" }\n";
+        let out = restore_defaults(PageId::Scroll)
+            .unwrap()
+            .apply_to(text)
+            .unwrap();
+        assert_eq!(out.trim(), "", "{out}");
+    }
+
+    #[test]
+    fn restore_that_creates_a_hotkey_clash_is_refused() {
+        // Hint was moved onto Visual's default; restoring Visual would put both on ⌥V.
+        let text = "[hotkeys]\nhint = \"option+v\"\nvisual = \"option+b\"\n";
+        let c = restore_clashes(text, PageId::Visual).unwrap();
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert_eq!(
+            restore_note(&c),
+            "Not restored: the Hint and Visual hotkeys would both be ⌥V. Change one of them first."
+        );
+        // Restoring Hint instead is fine.
+        assert!(restore_clashes(text, PageId::Hint).unwrap().is_empty());
+        assert!(restore_clashes("", PageId::General).unwrap().is_empty());
+        assert!(restore_clashes("[hint\n", PageId::Visual).is_err());
+    }
+
+    #[test]
+    fn restoring_the_alphabet_onto_a_remapped_search_key_is_refused() {
+        let text = "[hint]\nalphabet = \"qwe\"\n[keys.visual]\nsearch = \"a\"\n";
+        let c = restore_clashes(text, PageId::Hint).unwrap();
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert!(
+            restore_note(&c).contains("Hint letter a"),
+            "{}",
+            restore_note(&c)
+        );
+        // Restoring Visual puts search back on `/`: fine.
+        assert!(restore_clashes(text, PageId::Visual).unwrap().is_empty());
+    }
+
+    #[test]
+    fn clashes_elsewhere_dont_block_a_restore() {
+        // Grid already clashes; restoring Scroll doesn't touch it.
+        let text = "[keys.grid]\nclick = \"q\"\n";
+        assert!(restore_clashes(text, PageId::Scroll).unwrap().is_empty());
+    }
+
+    #[test]
+    fn warnings_go_to_their_page() {
+        let text = "[hint]\nalphabet = \"a\"\n\
+            [hotkeys]\nhint = \"option+v\"\nscroll = \";\"\n\
+            [keys.scroll]\ndown = \"k\"\n[keys.visual]\ncopy = \"ctrl+c\"\n\
+            [keys.grid]\ncells = \"qwe\"\n";
+        let (_, w) = Config::parse(text);
+        let on = |p| page_warnings(p, &w);
+        let has = |p, s: &str| on(p).iter().any(|w| w.starts_with(s));
+        assert!(has(PageId::Hint, "hint.alphabet"), "{:?}", on(PageId::Hint));
+        assert!(
+            has(PageId::Scroll, "hotkeys.scroll"),
+            "{:?}",
+            on(PageId::Scroll)
+        );
+        assert!(has(PageId::Scroll, "scroll: "), "{:?}", on(PageId::Scroll));
+        assert!(
+            has(PageId::Visual, "keys.visual.copy"),
+            "{:?}",
+            on(PageId::Visual)
+        );
+        assert!(
+            has(PageId::Grid, "keys.grid.cells"),
+            "{:?}",
+            on(PageId::Grid)
+        );
+        // Hint and Visual share ⌥V: every mode page says so.
+        for p in [PageId::Hint, PageId::Scroll, PageId::Visual, PageId::Grid] {
+            assert!(has(p, "hotkeys: "), "{p:?}: {:?}", on(p));
+        }
+        // Nothing leaks onto another page.
+        assert!(!has(PageId::Grid, "scroll: ") && !has(PageId::Grid, "hint."));
+        assert!(!has(PageId::Hint, "keys.") && !has(PageId::Hint, "hotkeys.scroll"));
+        assert!(page_warnings(PageId::General, &w).is_empty());
+    }
+
+    #[test]
+    fn alphabet_clash_shows_on_hint_and_visual() {
+        let (_, w) = Config::parse("[keys.visual]\nsearch = \"a\"\n");
+        assert_eq!(page_warnings(PageId::Visual, &w).len(), 1, "{w:?}");
+        assert_eq!(page_warnings(PageId::Hint, &w).len(), 1, "{w:?}");
+        assert!(page_warnings(PageId::Scroll, &w).is_empty());
+    }
+
+    #[test]
+    fn a_broken_file_or_keys_table_warns_where_it_matters() {
+        let (_, w) = Config::parse("[hint\n");
+        assert_eq!(page_warnings(PageId::Grid, &w).len(), 1);
+        let (_, w) = Config::parse("keys = 3\n");
+        assert_eq!(page_warnings(PageId::Scroll, &w).len(), 1);
+        assert!(page_warnings(PageId::Hint, &w).is_empty());
     }
 }
