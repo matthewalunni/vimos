@@ -6,7 +6,8 @@ use core_graphics::event::{
 };
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint;
-use vimos_core::{Arrow, Edge, Rect};
+use objc2_app_kit::NSPasteboard;
+use vimos_core::{Arrow, Edge, MouseStep, Rect, SelectModifier};
 
 fn source() -> Option<CGEventSource> {
     CGEventSource::new(CGEventSourceStateID::HIDSystemState).ok()
@@ -94,4 +95,78 @@ pub fn send_arrow(arrow: Arrow) {
             e.post(CGEventTapLocation::HID);
         }
     }
+}
+
+/// Visual mode's drag: posts each step as a left-button event carrying `modifier`'s
+/// flag, then a key-up for the modifier, so the terminal sees it held on every mouse
+/// event (and lets the drag past vim/tmux) while the system's modifier state stays clear
+/// for the user's next key. No sleeps: this runs on the main thread, where the key tap
+/// that passes these events on also runs.
+pub fn mouse(steps: &[MouseStep], modifier: SelectModifier) {
+    let (flag, key) = match modifier {
+        SelectModifier::None => (CGEventFlags::CGEventFlagNull, None),
+        SelectModifier::Shift => (CGEventFlags::CGEventFlagShift, Some(56)),
+        SelectModifier::Option => (CGEventFlags::CGEventFlagAlternate, Some(58)),
+        SelectModifier::Fn => (CGEventFlags::CGEventFlagSecondaryFn, Some(63)),
+    };
+    for step in steps {
+        let (kind, at) = match *step {
+            MouseStep::Down(p) => {
+                move_to(CGPoint::new(p.x, p.y));
+                if key.is_some() {
+                    // A press with Shift held extends a selection left over from before
+                    // (Ghostty, Herdr) instead of starting a new one. A plain click first
+                    // clears it; inside vim/tmux it only moves their cursor there.
+                    post_mouse(
+                        CGEventType::LeftMouseDown,
+                        CGPoint::new(p.x, p.y),
+                        CGMouseButton::Left,
+                    );
+                    post_mouse(
+                        CGEventType::LeftMouseUp,
+                        CGPoint::new(p.x, p.y),
+                        CGMouseButton::Left,
+                    );
+                }
+                (CGEventType::LeftMouseDown, p)
+            }
+            MouseStep::Drag(p) => (CGEventType::LeftMouseDragged, p),
+            MouseStep::Up(p) => (CGEventType::LeftMouseUp, p),
+        };
+        let Some(e) = source().and_then(|s| {
+            CGEvent::new_mouse_event(s, kind, CGPoint::new(at.x, at.y), CGMouseButton::Left).ok()
+        }) else {
+            continue;
+        };
+        e.set_flags(flag);
+        e.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, MARKER);
+        e.post(CGEventTapLocation::HID);
+        if let Some(code) = key
+            && let Some(up) =
+                source().and_then(|s| CGEvent::new_keyboard_event(s, code, false).ok())
+        {
+            up.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, MARKER);
+            up.post(CGEventTapLocation::HID);
+        }
+    }
+}
+
+/// Presses Cmd-C, then waits up to 500 ms for the clipboard to change. False if it didn't.
+/// Call it with key capture stopped (see `Controller`), or the wait holds up the Cmd-C.
+pub fn copy() -> bool {
+    let before = NSPasteboard::generalPasteboard().changeCount();
+    for down in [true, false] {
+        if let Some(e) = source().and_then(|s| CGEvent::new_keyboard_event(s, 8, down).ok()) {
+            e.set_flags(CGEventFlags::CGEventFlagCommand);
+            e.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, MARKER);
+            e.post(CGEventTapLocation::HID);
+        }
+    }
+    for _ in 0..25 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        if NSPasteboard::generalPasteboard().changeCount() != before {
+            return true;
+        }
+    }
+    false
 }

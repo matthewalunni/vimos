@@ -3,18 +3,34 @@
 use std::sync::Arc;
 use vimos_core::{
     Config, DEFAULT_MERGE_IOU, Element, ElementId, GridMode, GridOutcome, HintMode, HintOutcome,
-    Key, Rect, ScrollArea, ScrollAreaId, ScrollMode, ScrollOutcome, Search, SearchOutcome,
-    area_containing, collapse_rows, merge_overlapping, visible,
+    Key, MouseStep, OcrLine, Rect, ScrollArea, ScrollAreaId, ScrollMode, ScrollOutcome, Search,
+    SearchOutcome, TextGrid, VisualMode, VisualOutcome, area_containing, collapse_rows,
+    merge_overlapping, visible,
 };
-use vimos_platform::{CaptureEvent, Platform, WindowInfo};
+use vimos_platform::{CaptureEvent, Platform, PlatformError, WindowInfo};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Hint,
     Scroll,
     Grid,
+    Visual,
     Reload,
 }
+
+/// Visual mode wants the text in `area` read (capture + OCR, off the main thread) after
+/// `delay_ms`, with the result handed back through `Controller::on_text`. The capture is
+/// of the window at `window` alone, so nothing behind a translucent terminal is read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextRequest {
+    pub generation: u64,
+    pub area: Rect,
+    pub window: Rect,
+    pub delay_ms: u64,
+}
+
+/// How often visual mode re-reads the screen while selecting, to follow scrolling text.
+pub const VISUAL_REFRESH_MS: u64 = 300;
 
 pub type EventSink = Arc<dyn Fn(CaptureEvent) + Send + Sync>;
 
@@ -34,6 +50,19 @@ enum Mode {
     Grid {
         mode: GridMode,
     },
+    Visual(Box<Visual>),
+}
+
+struct Visual {
+    /// `None` until the first screen read arrives.
+    mode: Option<VisualMode>,
+    window: WindowInfo,
+    area: Rect,
+    linewise: bool,
+    /// Showing a message; the next key ends the mode.
+    notice: bool,
+    /// `y` was pressed: copy once a fresh read has caught up with any scrolling.
+    yank_pending: bool,
 }
 
 pub struct Controller<P: Platform> {
@@ -42,6 +71,11 @@ pub struct Controller<P: Platform> {
     sink: EventSink,
     mode: Mode,
     generation: u64,
+    /// Bumped per visual session, so a screen read from an earlier one is dropped.
+    /// (Separate from `generation`, which every key bumps.)
+    session: u64,
+    text_request: Option<TextRequest>,
+    read_in_flight: bool,
 }
 
 impl<P: Platform> Controller<P> {
@@ -52,6 +86,9 @@ impl<P: Platform> Controller<P> {
             sink,
             mode: Mode::Idle,
             generation: 0,
+            session: 0,
+            text_request: None,
+            read_in_flight: false,
         }
     }
 
@@ -71,7 +108,11 @@ impl<P: Platform> Controller<P> {
     /// `Some(generation)` while hint mode is waiting for keys. The daemon schedules
     /// `on_idle(generation)` after `HINT_IDLE_TIMEOUT`; any key bumps the generation.
     pub fn hint_idle_generation(&self) -> Option<u64> {
-        matches!(self.mode, Mode::Hint { .. } | Mode::Grid { .. }).then_some(self.generation)
+        matches!(
+            self.mode,
+            Mode::Hint { .. } | Mode::Grid { .. } | Mode::Visual(_)
+        )
+        .then_some(self.generation)
     }
 
     pub fn command(&mut self, command: Command) {
@@ -83,6 +124,7 @@ impl<P: Platform> Controller<P> {
             Command::Hint => self.start_hint(),
             Command::Scroll => self.start_scroll(),
             Command::Grid => self.start_grid(),
+            Command::Visual => self.start_visual(None, false),
             Command::Reload => Ok(()),
         };
         if let Err(e) = result {
@@ -98,6 +140,11 @@ impl<P: Platform> Controller<P> {
     }
 
     pub fn on_event(&mut self, event: CaptureEvent) {
+        if event == CaptureEvent::MouseDown {
+            // The user's own button is already down: only lift ours where it is.
+            self.end_releasing(true);
+            return;
+        }
         if event.ends_mode() {
             self.end();
             return;
@@ -162,6 +209,105 @@ impl<P: Platform> Controller<P> {
                 let outcome = mode.on_key(key);
                 self.apply_grid(outcome);
             }
+            Mode::Visual(v) => {
+                let loading_or_waiting = v.mode.is_none() || v.yank_pending;
+                if v.notice || (loading_or_waiting && key == Key::Esc) {
+                    self.end();
+                    return;
+                }
+                if loading_or_waiting {
+                    return;
+                }
+                let Some(mode) = v.mode.as_mut() else { return };
+                if mode.held().is_some()
+                    && matches!(
+                        key,
+                        Key::Char {
+                            c: 'y',
+                            shift: false
+                        }
+                    )
+                {
+                    // The drag points come from a read that may be a line behind by now:
+                    // copy only after a fresh one has been applied.
+                    v.yank_pending = true;
+                    if !self.read_in_flight {
+                        self.text_request = Some(TextRequest {
+                            generation: self.session,
+                            area: v.area,
+                            window: v.window.frame,
+                            delay_ms: 0,
+                        });
+                    }
+                    return;
+                }
+                let outcome = mode.on_key(key);
+                self.apply_visual(outcome);
+            }
+        }
+    }
+
+    /// The next screen read visual mode wants, if any. The daemon runs it and calls
+    /// `on_text`; only one read is out at a time.
+    pub fn take_text_request(&mut self) -> Option<TextRequest> {
+        let req = self.text_request.take();
+        if req.is_some() {
+            self.read_in_flight = true;
+        }
+        req
+    }
+
+    /// A screen read finished. Reads from an earlier visual session are dropped.
+    pub fn on_text(&mut self, generation: u64, result: vimos_platform::Result<Vec<OcrLine>>) {
+        if generation != self.session {
+            return;
+        }
+        self.read_in_flight = false;
+        let Mode::Visual(v) = &mut self.mode else {
+            return;
+        };
+        let lines = match result {
+            Ok(lines) => lines,
+            Err(e) if v.mode.is_some() => {
+                // A re-read failed (slow capture): keep the selection and try again.
+                eprintln!("vimos: {e}");
+                self.queue_refresh();
+                return;
+            }
+            Err(e @ PlatformError::NoScreenRecording) => {
+                eprintln!("vimos: {e}");
+                v.notice = true;
+                self.platform
+                    .overlay()
+                    .show_search(v.area, &e.to_string(), &[], None);
+                return;
+            }
+            Err(e) => {
+                eprintln!("vimos: {e}");
+                self.end();
+                return;
+            }
+        };
+        let grid = TextGrid::new(lines);
+        let outcome = match v.mode.as_mut() {
+            Some(mode) => mode.on_text(grid),
+            None => {
+                let (mode, outcome) = VisualMode::new(grid, &self.config.alphabet(), v.linewise);
+                v.mode = Some(mode);
+                outcome
+            }
+        };
+        self.apply_visual(outcome);
+        // A pending `y` copies now that the drag has followed this read.
+        if let Mode::Visual(v) = &mut self.mode
+            && v.yank_pending
+            && let Some(mode) = v.mode.as_mut()
+        {
+            let outcome = mode.on_key(Key::Char {
+                c: 'y',
+                shift: false,
+            });
+            self.apply_visual(outcome);
         }
     }
 
@@ -225,6 +371,115 @@ impl<P: Platform> Controller<P> {
         self.apply_grid(outcome);
         self.platform.key_capture().start(self.boxed_sink())?;
         Ok(())
+    }
+
+    /// Visual mode on `area` (the focused window when `None`). From scroll mode, key
+    /// capture is already running.
+    fn start_visual(&mut self, area: Option<Rect>, linewise: bool) -> vimos_platform::Result<()> {
+        let window = self.platform.focused_window()?;
+        let capturing = !matches!(self.mode, Mode::Idle);
+        let area = area.unwrap_or(window.frame);
+        self.session += 1;
+        self.read_in_flight = false;
+        self.text_request = Some(TextRequest {
+            generation: self.session,
+            area,
+            window: window.frame,
+            delay_ms: 0,
+        });
+        self.mode = Mode::Visual(Box::new(Visual {
+            mode: None,
+            window,
+            area,
+            linewise,
+            notice: false,
+            yank_pending: false,
+        }));
+        if !capturing {
+            self.platform.key_capture().start(self.boxed_sink())?;
+        }
+        Ok(())
+    }
+
+    fn apply_visual(&mut self, outcome: VisualOutcome) {
+        let Mode::Visual(v) = &mut self.mode else {
+            return;
+        };
+        let modifier = self.config.select_modifier_for(&v.window.app_id);
+        let area = v.area;
+        let overlay = self.platform.overlay();
+        match outcome {
+            VisualOutcome::Labels { labels, typed } => overlay.show_labels(&labels, &typed),
+            VisualOutcome::Prompt { query, matches } => {
+                overlay.show_search(area, &format!("/{query}"), &matches, None)
+            }
+            VisualOutcome::Mouse {
+                steps,
+                cursor,
+                linewise,
+            } => {
+                if let Err(e) = self.platform.mouse(&steps, modifier) {
+                    eprintln!("vimos: {e}");
+                    self.end();
+                    return;
+                }
+                let label = if linewise {
+                    "-- VISUAL LINE --"
+                } else {
+                    "-- VISUAL --"
+                };
+                self.platform
+                    .overlay()
+                    .show_search(area, label, &[], Some(cursor));
+            }
+            VisualOutcome::Yank { steps } => {
+                // End first: the key tap runs on this thread, so while it's on, our own
+                // Cmd-C would wait in it for as long as copy_selection waits for the clipboard.
+                // The mode no longer holds the mouse, so end() doesn't release it.
+                self.end();
+                let result = self
+                    .platform
+                    .mouse(&steps, modifier)
+                    .and_then(|()| self.platform.copy_selection());
+                if let Err(e) = result {
+                    eprintln!("vimos: copy didn't reach the clipboard: {e}");
+                }
+                return;
+            }
+            VisualOutcome::Cancel { steps, message } => {
+                if !steps.is_empty()
+                    && let Err(e) = self.platform.mouse(&steps, modifier)
+                {
+                    eprintln!("vimos: {e}");
+                }
+                match message {
+                    Some(m) => {
+                        eprintln!("vimos: {m}");
+                        v.notice = true;
+                        self.platform.overlay().show_search(area, &m, &[], None);
+                    }
+                    None => self.end(),
+                }
+                return;
+            }
+            VisualOutcome::Ignored => {}
+        }
+        self.queue_refresh();
+    }
+
+    /// While visual mode is up (picking or selecting), keep one re-read of the screen
+    /// queued, so labels and the drag follow scrolling text.
+    fn queue_refresh(&mut self) {
+        let Mode::Visual(v) = &self.mode else { return };
+        if v.mode.is_some() && !v.notice && !self.read_in_flight && self.text_request.is_none() {
+            let delay_ms = if v.yank_pending { 0 } else { VISUAL_REFRESH_MS };
+            self.text_request = Some(TextRequest {
+                generation: self.session,
+                area: v.area,
+                window: v.window.frame,
+                delay_ms,
+            });
+        }
     }
 
     fn apply_grid(&mut self, outcome: GridOutcome) {
@@ -395,6 +650,11 @@ impl<P: Platform> Controller<P> {
                 },
                 None => Ok(()),
             },
+            ScrollOutcome::Visual { area, linewise } => {
+                let frame = area_of(area).map(|a| a.frame);
+                self.platform.overlay().hide();
+                self.start_visual(frame, linewise)
+            }
             ScrollOutcome::Exit => {
                 self.end();
                 Ok(())
@@ -420,9 +680,32 @@ impl<P: Platform> Controller<P> {
 
     /// Releases the keyboard first, then hides the overlay, then forgets the mode.
     fn end(&mut self) {
+        self.end_releasing(false);
+    }
+
+    /// `in_place`: lift a held mouse where it is instead of dragging back to the anchor.
+    fn end_releasing(&mut self, in_place: bool) {
         if matches!(self.mode, Mode::Idle) {
             return;
         }
+        if let Mode::Visual(v) = &mut self.mode
+            && let Some(mode) = v.mode.as_mut()
+        {
+            // Never leave the mouse button down.
+            let steps: Vec<MouseStep> = if in_place {
+                mode.release_in_place()
+            } else {
+                mode.release()
+            };
+            if !steps.is_empty()
+                && let Err(e) = self
+                    .platform
+                    .mouse(&steps, self.config.select_modifier_for(&v.window.app_id))
+            {
+                eprintln!("vimos: {e}");
+            }
+        }
+        self.text_request = None;
         self.platform.key_capture().stop();
         self.platform.overlay().hide();
         self.mode = Mode::Idle;

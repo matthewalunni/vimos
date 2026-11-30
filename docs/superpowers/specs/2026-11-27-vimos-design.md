@@ -359,3 +359,105 @@ disable key capture so keys leaked to Finder. Search therefore reads only what's
 table's visible rows, each by its first text (its name column), with a 400 ms budget. `n`/`N`
 wrap within those matches. Searching rows out of view needs a background scan and is a
 follow-up.
+
+## Addendum (2026-11-29): visual mode — approved by Matt
+
+Goal: select and copy text with the keyboard in any terminal (Ghostty, Terminal.app,
+Herdr, iTerm2, …), and in any other app where a mouse drag selects text. It must not
+depend on one terminal's API.
+
+### What rules out the obvious routes
+- **Accessibility has no text in GPU terminals.** Herdr's window exposes three title-bar
+  buttons and an empty group: no text and no settable selection. Ghostty-based and other
+  GPU-drawn terminals behave the same way, so neither `AXSelectedTextRange` nor reading
+  `AXValue` works there.
+- **Per-terminal APIs** (`herdr-core read`, tmux copy-mode, iTerm2's Python API) give
+  exact text but tie vimos to one terminal. Ruled out by Matt.
+- **OCR text can't be what you paste.** Vision's fast mode read `Storage.getCookies` as
+  `Storage. getCookies`, and Terminal.app's default font gave `conThit` for `commit`. It
+  is good at *where* text is and unreliable at *what* it says.
+
+### Design: OCR places the mouse, the app selects and copies
+1. **Enter:** `v` in scroll mode selects characters and `V` selects whole lines. vimos
+   captures the active pane (or the window, when the pane is the whole window, as in
+   Herdr) and runs Vision OCR with `.fast` and no language correction.
+2. **Character grid:** OCR lines give rows and OCR words give word boundaries. Within a
+   word, characters split its width evenly. That's exact in a terminal's monospace font
+   and close enough in other apps.
+3. **Start point:** if a `/` search is confirmed, its current match; otherwise hint
+   labels on each OCR word, and typing a label puts the start there.
+4. **Selecting:** vimos sends a real mouse-down at the start character and holds it.
+   Each motion (`h`/`l` character, `w`/`b`/`e` word, `0`/`$` line ends, `j`/`k` the
+   row above or below at the nearest column) sends a mouse-dragged event to the new
+   character. The app draws its own selection highlight, so vimos draws no overlay for
+   it. `V` drags from column 0 of the start row to the end of the current row.
+5. **`y`:** mouse-up, Cmd-C, wait for the clipboard's change count to move (time out
+   after 500 ms with an error), flash the selection, exit. The app copies from its own
+   buffer, so the text is exact whatever OCR read.
+6. **`Esc`:** mouse-up where the drag started, so nothing is selected, then exit. Leaving
+   visual mode any other way (timeout, app switch) also releases the mouse first. vimos
+   must never leave the button held down.
+
+### Apps that capture the mouse (vim, tmux mouse mode, htop, …)
+They take a plain drag for themselves. Terminals skip that while a modifier is held, and
+which modifier differs. vimos holds it for the whole drag (the flags on every mouse event
+plus a real key-down/key-up of the modifier), set per app:
+
+```toml
+[apps."com.mitchellh.ghostty"]
+select_modifier = "shift"   # none | shift | option | fn
+```
+
+Defaults: Ghostty, Herdr, kitty, WezTerm, Alacritty → `shift`; Terminal.app → `fn`;
+iTerm2 → `option` (not yet verified). Apps not listed → `none`.
+
+### Known issues to design for
+- **A modifier-drag can extend an old selection.** In Herdr, a Shift drag right after
+  another selection copied nothing; repeated on fresh text it worked. The cause isn't
+  confirmed. Working assumption: Shift+mouse-down extends an existing selection. The
+  builder checks this first; if it's right, vimos clears the old selection before
+  starting (for example, a zero-length click with the modifier held).
+- **The screen moves under the snapshot.** Between two runs, the same sentence in Herdr
+  moved up 18 pt because an agent was still printing. While in visual mode, vimos
+  re-captures every 300 ms. If the rows have shifted, it finds the start row's text in
+  the new OCR (fuzzy match) and moves the held drag to match. If it can't find it, it
+  cancels with a message instead of selecting the wrong text.
+- **OCR misreads affect search, not copying.** `/` matching on OCR text should be fuzzy
+  (ignore spacing, allow one or two wrong characters per word), because `/commit` has to
+  find `conThit`.
+- **Visible area only in v1.** Selecting past the edge of the screen relies on each
+  terminal's drag auto-scroll, which differs. Left for later.
+- **The clipboard** is written only by `y`, which is the point. Nothing else in visual
+  mode touches it.
+
+### Cost
+- **Screen Recording permission,** in addition to Accessibility. `vimos doctor` reports
+  it, and visual mode explains what's missing instead of failing silently.
+- **Entry latency:** capture plus OCR is 300–550 ms on a 2540×1389 window (about
+  200–330 ms capture via `screencapture`, 80–225 ms OCR). ScreenCaptureKit, capturing
+  just the pane, should be faster. The builder measures before optimising.
+- **Rust:** Vision and ScreenCaptureKit through `objc2` bindings, or a small Swift helper
+  if those are painful (same rule as the AX spike).
+
+### Beyond terminals
+The same mechanism works in any app where a drag selects text: browsers, PDFs, Electron
+apps. Where Accessibility does give text and `AXBoundsForRange`, the grid can come from
+that instead of OCR for exact positions. Selection and copying stay the same. That's a
+follow-up, not v1.
+
+### Spike evidence (2026-11-29)
+Prototype in `spike/visual-select/`: OCR a window, find two phrases, held drag, Cmd-C.
+
+| Terminal | Plain text | vim `mouse=a` | Bypass |
+|---|---|---|---|
+| Ghostty 1.3.1 | exact | exact | Shift |
+| Terminal.app | exact | exact | Fn (Shift and Option fail) |
+| Herdr, Claude Code pane | exact | not tested | none needed (Claude Code doesn't capture the mouse) |
+
+Every successful copy matched the source byte for byte, including `0O lI1|`, paths and a
+three-line selection. Still open: iTerm2's bypass key, vim inside Herdr.
+
+**Holding the modifier (plan Task 1):** the terminal needs the modifier flag on every
+mouse event, including drags, and that flag alone turns on the system Shift state. Fix:
+after each mouse event, post a key-up for the modifier (`per-event`). Both Ghostty and
+Terminal.app bypass vim this way, and the system modifier state reads clear between events.

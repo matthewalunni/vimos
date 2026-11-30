@@ -17,6 +17,7 @@ pub fn parse_command(line: &str) -> Option<Command> {
         "scroll" => Some(Command::Scroll),
         "reload" => Some(Command::Reload),
         "grid" => Some(Command::Grid),
+        "visual" => Some(Command::Visual),
         _ => None,
     }
 }
@@ -74,6 +75,7 @@ mod tests {
         assert_eq!(parse_command("  scroll "), Some(Command::Scroll));
         assert_eq!(parse_command("reload"), Some(Command::Reload));
         assert_eq!(parse_command("grid"), Some(Command::Grid));
+        assert_eq!(parse_command("visual"), Some(Command::Visual));
     }
 
     #[test]

@@ -3,7 +3,7 @@ use vimos::{config_path::config_path, daemon, ipc};
 use vimos_core::Config;
 use vimos_platform::Platform;
 
-const USAGE: &str = "usage: vimos daemon | hint | scroll | grid | reload | doctor | dump [delay-seconds | --pid PID]";
+const USAGE: &str = "usage: vimos daemon | hint | scroll | grid | visual | reload | doctor | dump [delay-seconds | --pid PID]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -15,7 +15,7 @@ fn main() {
                 1
             }
         },
-        Some(cmd @ ("hint" | "scroll" | "grid" | "reload")) => match ipc::send(cmd) {
+        Some(cmd @ ("hint" | "scroll" | "grid" | "visual" | "reload")) => match ipc::send(cmd) {
             Ok(()) => 0,
             Err(_) => {
                 eprintln!(
@@ -43,6 +43,12 @@ fn doctor() -> i32 {
     println!(
         "accessibility permission (this terminal): {}",
         if trusted { "granted" } else { "missing" }
+    );
+    // Visual mode reads the screen; the daemon asks for this the first time it's used.
+    let recording = vimos_macos::ocr::screen_recording_allowed();
+    println!(
+        "screen recording permission (this terminal, for visual mode): {}",
+        if recording { "granted" } else { "missing" }
     );
     let sock = ipc::socket_path();
     let running = std::os::unix::net::UnixStream::connect(&sock).is_ok();

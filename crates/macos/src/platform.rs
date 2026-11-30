@@ -17,8 +17,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 use vimos_core::{
-    Action, Arrow, Edge, Element, ElementId, Prefer, Rect, ScrollArea, ScrollAreaId, SearchItem,
-    uncover_sidebars,
+    Action, Arrow, Edge, Element, ElementId, MouseStep, Prefer, Rect, ScrollArea, ScrollAreaId,
+    SearchItem, SelectModifier, uncover_sidebars,
 };
 use vimos_platform::{KeyCapture, Overlay, Platform, PlatformError, Result, WindowInfo};
 
@@ -410,6 +410,19 @@ impl Platform for MacPlatform {
     fn click_at(&self, x: f64, y: f64, right: bool) -> Result<()> {
         input::click(core_graphics::geometry::CGPoint::new(x, y), right);
         Ok(())
+    }
+
+    fn mouse(&self, steps: &[MouseStep], modifier: SelectModifier) -> Result<()> {
+        input::mouse(steps, modifier);
+        Ok(())
+    }
+
+    fn copy_selection(&self) -> Result<()> {
+        if input::copy() {
+            Ok(())
+        } else {
+            Err(PlatformError::Timeout)
+        }
     }
 
     fn overlay(&self) -> &dyn Overlay {

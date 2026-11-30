@@ -45,6 +45,17 @@ fn run_on_controller(f: Job) {
                 let _ = DispatchQueue::main()
                     .after(when, move || with_controller(move |c| c.on_idle(g)));
             }
+            if let Some(req) = c.take_text_request() {
+                // Capture and OCR take a few hundred ms: never on the main thread, where
+                // the key tap runs.
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(req.delay_ms));
+                    let result = vimos_macos::ocr::read_text(req.area, req.window);
+                    DispatchQueue::main().exec_async(move || {
+                        with_controller(move |c| c.on_text(req.generation, result))
+                    });
+                });
+            }
         }
     });
 }
