@@ -431,6 +431,11 @@ fn label_then_l_then_y_drags_and_copies() {
     c.on_event(ch('s'));
     c.on_event(ch('l'));
     c.on_event(ch('y'));
+    // y waits for a fresh read, so a line printed meanwhile can't shift the end.
+    let fresh = c.take_text_request().expect("a read before copying");
+    assert_eq!(fresh.delay_ms, 0);
+    assert!(!log(&c).contains(&Rec::Copy));
+    c.on_text(fresh.generation, Ok(screen_text()));
     let p = |x: f64| Point { x, y: 8. };
     assert_eq!(
         mouse_recs(&c),
@@ -454,8 +459,12 @@ fn select_modifier_comes_from_config() {
 #[test]
 fn every_exit_releases_the_mouse() {
     let anchor = Point { x: 25., y: 8. };
-    let release = Rec::Mouse(vec![MouseStep::Drag(anchor), MouseStep::Up(anchor)], SelectModifier::None);
+    let back_to_anchor = Rec::Mouse(vec![MouseStep::Drag(anchor), MouseStep::Up(anchor)], SelectModifier::None);
+    // A user's click is already a mouse-down of its own: dragging back would turn it
+    // into a drag, so only lift the button where it is.
+    let lift = Rec::Mouse(vec![MouseStep::Up(Point { x: 39., y: 8. })], SelectModifier::None);
     for exit in ["idle", "mouse", "focus", "tap"] {
+        let release = if exit == "mouse" { &lift } else { &back_to_anchor };
         let mut c = controller(Fake::with_buttons(0), "");
         visual_with_text(&mut c);
         c.on_event(ch('s'));
@@ -467,7 +476,7 @@ fn every_exit_releases_the_mouse() {
             _ => c.on_event(CaptureEvent::TapDisabled),
         }
         let l = log(&c);
-        let at = l.iter().position(|r| *r == release).unwrap_or_else(|| panic!("{exit}: no release in {l:?}"));
+        let at = l.iter().position(|r| r == release).unwrap_or_else(|| panic!("{exit}: no release in {l:?}"));
         assert_eq!(l[at + 1], Rec::Stop, "{exit}: release must come before capture stops");
     }
 }
@@ -488,7 +497,10 @@ fn stale_read_is_ignored() {
 fn select_phase_queues_refresh_every_300ms() {
     let mut c = controller(Fake::with_buttons(0), "");
     visual_with_text(&mut c);
-    assert_eq!(c.take_text_request(), None, "no refresh while picking");
+    // Picking re-reads too, so labels follow scrolling text.
+    let picking = c.take_text_request().expect("refresh while picking");
+    assert_eq!(picking.delay_ms, 300);
+    c.on_text(picking.generation, Ok(screen_text()));
     c.on_event(ch('s'));
     let r = c.take_text_request().expect("refresh");
     assert_eq!(r.delay_ms, 300);
@@ -534,4 +546,56 @@ fn scroll_v_starts_visual_on_pane() {
     assert_eq!(req.area, Rect { x: 0., y: 0., w: 800., h: 600. });
     assert_eq!(req.window, WIN, "the capture is of the window, read within the pane");
     assert_eq!(log(&c).iter().filter(|r| **r == Rec::Start).count(), 1, "capture keeps running");
+}
+
+#[test]
+fn y_follows_scrolling_seen_by_the_fresh_read() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    visual_with_text(&mut c);
+    c.on_event(ch('s'));
+    c.on_event(ch('y'));
+    let fresh = c.take_text_request().unwrap();
+    // A line was printed above: the text is one row (16 pt) lower now.
+    let mut moved = vec![OcrLine { words: vec![OcrWord { text: "new".into(), frame: Rect { x: 0., y: 0., w: 24., h: 16. } }] }];
+    for mut l in screen_text() {
+        for w in &mut l.words {
+            w.frame.y += 16.;
+        }
+        moved.push(l);
+    }
+    c.on_text(fresh.generation, Ok(moved));
+    let l = log(&c);
+    assert_eq!(l.last(), Some(&Rec::Copy));
+    assert_eq!(l[l.len() - 2], Rec::Mouse(vec![MouseStep::Up(Point { x: 31., y: 24. })], SelectModifier::None));
+}
+
+#[test]
+fn y_waits_for_the_read_already_out() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    visual_with_text(&mut c);
+    c.on_event(ch('s'));
+    let out = c.take_text_request().unwrap();
+    c.on_event(ch('y'));
+    assert_eq!(c.take_text_request(), None, "one read at a time");
+    c.on_text(out.generation, Ok(screen_text()));
+    assert_eq!(log(&c).last(), Some(&Rec::Copy));
+}
+
+#[test]
+fn failed_refresh_keeps_the_selection() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    visual_with_text(&mut c);
+    c.on_event(ch('s'));
+    let r = c.take_text_request().unwrap();
+    c.on_text(r.generation, Err(PlatformError::Timeout));
+    assert!(!log(&c).contains(&Rec::Stop), "a slow re-read must not drop the selection");
+    assert_eq!(c.take_text_request().map(|r| r.delay_ms), Some(300));
+}
+
+#[test]
+fn esc_while_loading_ends() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Visual);
+    c.on_event(CaptureEvent::Key(Key::Esc));
+    assert_eq!(log(&c), vec![Rec::Start, Rec::Stop, Rec::Hide]);
 }

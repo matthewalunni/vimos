@@ -76,6 +76,15 @@ impl VisualMode {
         }
     }
 
+    /// Lets go of the mouse where the drag is now. For when a click of the user's ends
+    /// the mode: their button is already down, and a drag back would move what they hit.
+    pub fn release_in_place(&mut self) -> Vec<MouseStep> {
+        match self.held.take() {
+            Some(_) => vec![MouseStep::Up(self.last)],
+            None => vec![],
+        }
+    }
+
     pub fn on_key(&mut self, key: Key) -> VisualOutcome {
         match std::mem::replace(&mut self.phase, Phase::Done) {
             Phase::Pick { labels, typed } => self.pick_key(labels, typed, key),
@@ -85,9 +94,12 @@ impl VisualMode {
         }
     }
 
-    /// A fresh read of the screen. While selecting, follows the anchor row if the text
-    /// scrolled, or cancels if it can't be found.
+    /// A fresh read of the screen. Follows the text if it scrolled (moving the labels
+    /// while picking, the drag while selecting), or cancels if it can't be found.
     pub fn on_text(&mut self, grid: TextGrid) -> VisualOutcome {
+        if matches!(self.phase, Phase::Pick { .. } | Phase::Prompt { .. }) {
+            return self.pick_text(grid);
+        }
         let Phase::Select { anchor, cursor, linewise } = self.phase else { return VisualOutcome::Ignored };
         let shifted = grid.offset_from(&self.grid).and_then(|delta| {
             let anchor_row = anchor.row.checked_add_signed(delta).filter(|&r| r < grid.rows())?;
@@ -110,6 +122,40 @@ impl VisualMode {
         self.last = to;
         self.phase = Phase::Select { anchor, cursor, linewise };
         VisualOutcome::Mouse { steps: vec![MouseStep::Drag(to)], cursor: self.cell(cursor), linewise }
+    }
+
+    /// While picking: shifts the labels with the text, so a label still means the word
+    /// it was drawn on and the mouse goes down where that word is now.
+    fn pick_text(&mut self, grid: TextGrid) -> VisualOutcome {
+        let Some(delta) = grid.offset_from(&self.grid) else {
+            self.phase = Phase::Done;
+            return VisualOutcome::Cancel { steps: vec![], message: Some(MOVED.into()) };
+        };
+        if delta == 0 {
+            return VisualOutcome::Ignored;
+        }
+        let shift = |labels: &mut Vec<(String, Pos)>| {
+            labels.retain_mut(|(_, p)| match p.row.checked_add_signed(delta).filter(|&r| r < grid.rows()) {
+                Some(row) => {
+                    *p = Pos { row, col: p.col.min(grid.row_len(row).saturating_sub(1)) };
+                    true
+                }
+                None => false,
+            });
+        };
+        match &mut self.phase {
+            Phase::Pick { labels, .. } | Phase::Prompt { labels, .. } => shift(labels),
+            _ => {}
+        }
+        self.grid = grid;
+        match &self.phase {
+            Phase::Prompt { query, .. } => {
+                let query = query.clone();
+                let matches = self.grid.find(&query).into_iter().map(|p| self.cell(p)).collect();
+                VisualOutcome::Prompt { query, matches }
+            }
+            _ => self.labels_outcome(),
+        }
     }
 
     fn pick_key(&mut self, labels: Vec<(String, Pos)>, mut typed: String, key: Key) -> VisualOutcome {
@@ -516,11 +562,6 @@ mod tests {
         assert_eq!(m.held(), None);
     }
 
-    #[test]
-    fn pick_phase_ignores_reads() {
-        let (mut m, _) = VisualMode::new(mono(&["ab"]), &ABC, false);
-        assert_eq!(m.on_text(mono(&["zz"])), VisualOutcome::Ignored);
-    }
 
     #[test]
     fn on_text_ignores_a_misread_highlighted_row() {
@@ -531,5 +572,35 @@ mod tests {
         // The selected rows read badly while highlighted; nothing scrolled.
         assert_eq!(m.on_text(mono(&["@b c#e", "f9h!j", "klmno", "pqrst"])), VisualOutcome::Ignored);
         assert_eq!(m.on_key(key('l')), VisualOutcome::Mouse { steps: vec![MouseStep::Drag(right(1, 4))], cursor: cell(1, 4), linewise: false });
+    }
+
+    #[test]
+    fn pick_phase_follows_scrolling() {
+        let nine = ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'];
+        let (mut m, _) = VisualMode::new(mono(&["ab cde", "fghij", "klmno"]), &nine, false);
+        // A line printed above while the user reads the labels: everything moved down.
+        let out = m.on_text(mono(&["new", "ab cde", "fghij", "klmno"]));
+        let VisualOutcome::Labels { labels, .. } = out else { panic!("expected a redraw, got {out:?}") };
+        assert_eq!(labels[1], (cell(1, 3), "s".into()));
+        // The label still means "cde", now on row 1.
+        assert_eq!(
+            m.on_key(key('s')),
+            VisualOutcome::Mouse { steps: vec![MouseStep::Down(left(1, 3)), MouseStep::Drag(right(1, 3))], cursor: cell(1, 3), linewise: false }
+        );
+    }
+
+    #[test]
+    fn pick_phase_cancels_when_text_is_gone() {
+        let (mut m, _) = VisualMode::new(mono(&["ab cde"]), &ABC, false);
+        assert_eq!(m.on_text(TextGrid::default()), VisualOutcome::Cancel { steps: vec![], message: Some("text moved, selection cancelled".into()) });
+    }
+
+    #[test]
+    fn release_in_place_only_lifts() {
+        let mut m = on_cde();
+        m.on_key(key('l'));
+        assert_eq!(m.release_in_place(), vec![MouseStep::Up(right(0, 4))]);
+        assert_eq!(m.held(), None);
+        assert_eq!(m.release_in_place(), vec![]);
     }
 }
