@@ -1,4 +1,5 @@
 //! OS-independent logic for vimos: element filtering, labels, modes and config.
+mod binding;
 mod config;
 mod element;
 mod geometry;
@@ -11,6 +12,7 @@ mod search;
 mod textgrid;
 mod visual;
 
+pub use binding::*;
 pub use config::*;
 pub use element::*;
 pub use geometry::*;
