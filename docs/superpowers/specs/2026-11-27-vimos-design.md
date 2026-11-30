@@ -456,3 +456,8 @@ Prototype in `spike/visual-select/`: OCR a window, find two phrases, held drag, 
 
 Every successful copy matched the source byte for byte, including `0O lI1|`, paths and a
 three-line selection. Still open: iTerm2's bypass key, vim inside Herdr.
+
+**Holding the modifier (plan Task 1):** the terminal needs the modifier flag on every
+mouse event, including drags, and that flag alone turns on the system Shift state. Fix:
+after each mouse event, post a key-up for the modifier (`per-event`). Both Ghostty and
+Terminal.app bypass vim this way, and the system modifier state reads clear between events.

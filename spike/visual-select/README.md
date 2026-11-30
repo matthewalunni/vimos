@@ -16,7 +16,7 @@ prints what OCR read and doesn't click.
 ```sh
 swiftc -O vsel.swift -o vsel
 # open sample.txt in a terminal, then:
-./vsel <pid> <start phrase> <end phrase> [none|shift|option|fn] [step delay ms]
+./vsel <pid> <start phrase> <end phrase> [none|shift|option|fn] [step delay ms] [whole-drag|down-only|flags-only|per-event]
 ./vsel $(pgrep -nx ghostty) "Storage" "json" none
 ```
 
@@ -32,3 +32,19 @@ real mouse and overwrites the clipboard.
 | Herdr (Claude Code pane) | exact | not tested | none needed; Shift also works |
 
 Capture took about 200–330 ms and OCR 80–225 ms per window. The details are in the spec addendum.
+
+## How to hold the modifier (Task 1 of the plan, 2026-11-29)
+
+Run against vim `mouse=a`:
+
+| Hold strategy | Ghostty (Shift) | Terminal.app (Fn) | System modifier state during the drag |
+|---|---|---|---|
+| `whole-drag`: key down for the whole drag, flag on every mouse event | exact | exact | Shift on |
+| `down-only`: key down across mouse-down only, flag on mouse-down only | clipboard unchanged | clipboard unchanged | off |
+| `flags-only`: flag on every mouse event, no key events | exact | exact | Shift on (the flag alone sets it) |
+| `per-event`: flag on every mouse event, modifier key-up right after each | exact | exact | **off** |
+
+`per-event` is the one to use: the terminal sees the modifier on every mouse event, and
+the system state is clear between them, so the user's next `l` doesn't arrive as `L`.
+Not checked yet: whether a Shift drag extends an older selection in Herdr. The Herdr
+window was showing another agent's pane.
