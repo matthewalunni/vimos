@@ -102,24 +102,38 @@ pub struct Config {
 
 type RawTable = HashMap<String, String>;
 
-/// Key and hotkey values stay strings here so a bad one becomes a warning, not a parse failure.
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct RawKeys {
-    scroll: RawTable,
-    visual: RawTable,
-    grid: RawTable,
-}
-
+/// Keys and hotkeys stay loose TOML here so a bad value, or a section of the wrong type,
+/// becomes a warning instead of failing the whole config.
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct RawConfig {
     general: GeneralConfig,
     hint: HintConfig,
     scroll: ScrollConfig,
-    hotkeys: RawTable,
-    keys: RawKeys,
+    hotkeys: Option<toml::Value>,
+    keys: Option<toml::Value>,
     apps: HashMap<String, AppConfig>,
+}
+
+/// The string entries of `value`, which should be a table named `path`. Anything else
+/// adds a warning and is left out, so that part keeps its defaults.
+fn string_table(value: Option<&toml::Value>, path: &str, warnings: &mut Vec<String>) -> RawTable {
+    let mut out = RawTable::new();
+    match value {
+        None => {}
+        Some(toml::Value::Table(t)) => {
+            for (k, v) in t {
+                match v {
+                    toml::Value::String(s) => {
+                        out.insert(k.clone(), s.clone());
+                    }
+                    _ => warnings.push(format!("{path}.{k} must be a string, using the default")),
+                }
+            }
+        }
+        Some(_) => warnings.push(format!("{path} must be a table, using the defaults")),
+    }
+    out
 }
 
 impl Config {
@@ -163,11 +177,26 @@ impl Config {
             ));
             config.scroll.line = DEFAULT_LINE;
         }
-        config.hotkeys = parse_hotkeys(&raw.hotkeys, &mut warnings);
+        let hotkeys = string_table(raw.hotkeys.as_ref(), "hotkeys", &mut warnings);
+        config.hotkeys = parse_hotkeys(&hotkeys, &mut warnings);
+        let keys_raw = match &raw.keys {
+            Some(toml::Value::Table(t)) => Some(t),
+            Some(_) => {
+                warnings.push("keys must be a table, using the default keys".into());
+                None
+            }
+            None => None,
+        };
+        let mut section = |name: &str| {
+            let path = format!("keys.{name}");
+            string_table(keys_raw.and_then(|t| t.get(name)), &path, &mut warnings)
+        };
+        let (scroll_raw, visual_raw, grid_raw) =
+            (section("scroll"), section("visual"), section("grid"));
         let keys = &mut config.keys;
-        keys.scroll = parse_keymap("scroll", &raw.keys.scroll, &mut warnings);
-        keys.visual = parse_keymap("visual", &raw.keys.visual, &mut warnings);
-        keys.grid = parse_grid(&raw.keys.grid, &mut warnings);
+        keys.scroll = parse_keymap("scroll", &scroll_raw, &mut warnings);
+        keys.visual = parse_keymap("visual", &visual_raw, &mut warnings);
+        keys.grid = parse_grid(&grid_raw, &mut warnings);
         let alphabet = config.alphabet();
         let keys = &mut config.keys;
         if fall_back_on_clash(scroll_clashes(&keys.scroll), &mut warnings) {
@@ -436,7 +465,11 @@ mod tests {
             "$"
         );
         assert_eq!(c.keys.grid.cells, GRID_KEYS);
-        assert_eq!(format_hotkey(c.hotkeys.hint.as_ref().unwrap()), "option+;");
+        let hk = |h: &Option<crate::Hotkey>| format_hotkey(h.as_ref().unwrap());
+        assert_eq!(hk(&c.hotkeys.hint), "option+;");
+        assert_eq!(hk(&c.hotkeys.scroll), "option+.");
+        assert_eq!(hk(&c.hotkeys.grid), "option+/");
+        assert_eq!(hk(&c.hotkeys.visual), "option+v");
         assert!(c.general.menu_bar_icon);
     }
     #[test]
@@ -497,5 +530,34 @@ mod tests {
         let (c, w) = Config::parse("[keys.grid]\ncells = \"qwe\"\n");
         assert_eq!(c.keys.grid.cells, GRID_KEYS);
         assert_eq!(w.len(), 1);
+    }
+    #[test]
+    fn non_string_key_value_warns_and_keeps_other_settings() {
+        let (c, w) =
+            Config::parse("[keys.scroll]\ndown = 5\ntop = [\"g\", \"g\"]\n[scroll]\nline = 25");
+        assert_eq!(c.scroll.line, 25.0);
+        assert_eq!(format_binding(&c.keys.scroll.get(ScrollAction::Down)), "j");
+        assert_eq!(w.len(), 2, "{w:?}");
+        let (c, w) = Config::parse("[keys.scroll]\ndown = 5\n[scroll]\nline = 25");
+        assert_eq!(c.scroll.line, 25.0);
+        assert_eq!(w.len(), 1, "{w:?}");
+    }
+    #[test]
+    fn non_table_sections_warn_and_keep_other_settings() {
+        let (c, w) = Config::parse("[scroll]\nline = 25\n[keys]\nscroll = 1");
+        assert_eq!(c.scroll.line, 25.0);
+        assert_eq!(c.keys, KeysConfig::default());
+        assert_eq!(w.len(), 1, "{w:?}");
+        let (c, w) = Config::parse("keys = 3\nhotkeys = 1\n");
+        assert_eq!(c.keys, KeysConfig::default());
+        assert_eq!(c.hotkeys, crate::Hotkeys::default());
+        assert_eq!(w.len(), 2, "{w:?}");
+    }
+    #[test]
+    fn non_string_hotkey_warns_and_uses_default() {
+        let (c, w) = Config::parse("[hotkeys]\nhint = 1\n[scroll]\nline = 25");
+        assert_eq!(c.scroll.line, 25.0);
+        assert_eq!(c.hotkeys, crate::Hotkeys::default());
+        assert_eq!(w.len(), 1, "{w:?}");
     }
 }
