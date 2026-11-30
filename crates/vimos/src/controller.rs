@@ -16,6 +16,8 @@ pub enum Command {
     Grid,
     Visual,
     Reload,
+    /// Open the Settings window: handled by the daemon, never reaches the controller.
+    Settings,
 }
 
 /// Visual mode wants the text in `area` read (capture + OCR, off the main thread) after
@@ -125,7 +127,7 @@ impl<P: Platform> Controller<P> {
             Command::Scroll => self.start_scroll(),
             Command::Grid => self.start_grid(),
             Command::Visual => self.start_visual(None, false),
-            Command::Reload => Ok(()),
+            Command::Reload | Command::Settings => Ok(()),
         };
         if let Err(e) = result {
             eprintln!("vimos: {e}");

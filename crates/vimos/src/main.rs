@@ -3,7 +3,7 @@ use vimos::{config_path::config_path, daemon, ipc};
 use vimos_core::Config;
 use vimos_platform::Platform;
 
-const USAGE: &str = "usage: vimos daemon | hint | scroll | grid | visual | reload | doctor | dump [delay-seconds | --pid PID]";
+const USAGE: &str = "usage: vimos daemon | hint | scroll | grid | visual | reload | settings | doctor | dump [delay-seconds | --pid PID]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -15,15 +15,17 @@ fn main() {
                 1
             }
         },
-        Some(cmd @ ("hint" | "scroll" | "grid" | "visual" | "reload")) => match ipc::send(cmd) {
-            Ok(()) => 0,
-            Err(_) => {
-                eprintln!(
-                    "vimos isn't answering: run `vimos doctor`, or see ~/Library/Logs/vimos.log"
-                );
-                1
+        Some(cmd @ ("hint" | "scroll" | "grid" | "visual" | "reload" | "settings")) => {
+            match ipc::send(cmd) {
+                Ok(()) => 0,
+                Err(_) => {
+                    eprintln!(
+                        "vimos isn't answering: run `vimos doctor`, or see ~/Library/Logs/vimos.log"
+                    );
+                    1
+                }
             }
-        },
+        }
         Some("doctor") => doctor(),
         // Internal: exit 0 when this process has Accessibility permission (used by the daemon).
         Some("trusted") => i32::from(!vimos_macos::ax::is_trusted()),

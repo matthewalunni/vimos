@@ -23,11 +23,13 @@ use std::time::Duration;
 use vimos_core::{Config, HINT_IDLE_TIMEOUT, Hotkeys};
 use vimos_macos::hotkeys::{HotkeyRegistry, hotkey_list, status_lines};
 use vimos_macos::platform::MacPlatform;
+use vimos_macos::status_item::StatusItem;
 use vimos_platform::CaptureEvent;
 
 thread_local! {
     static CONTROLLER: RefCell<Option<Controller<MacPlatform>>> = const { RefCell::new(None) };
     static HOTKEYS: RefCell<Option<HotkeyRegistry>> = const { RefCell::new(None) };
+    static STATUS_ITEM: RefCell<Option<StatusItem>> = const { RefCell::new(None) };
 }
 
 /// Runs `f` on the controller (main thread only), then re-arms the hint idle timer.
@@ -75,10 +77,49 @@ fn load_config() -> Config {
     config
 }
 
+/// Opens the Settings window (main thread): from the menu bar, `vimos settings`, first
+/// launch, and commands that need a permission vimos doesn't have yet.
+fn open_settings() {
+    eprintln!("vimos: settings window not built yet");
+}
+
+/// Shows or hides the menu bar icon (main thread), following `general.menu_bar_icon`.
+fn show_menu_bar_icon(visible: bool) {
+    STATUS_ITEM.with(|cell| {
+        if let Some(item) = cell.borrow().as_ref() {
+            item.set_visible(visible);
+        }
+    });
+}
+
+/// Marks that the first-launch Settings window has been shown.
+fn onboarded_marker(home: &Path) -> PathBuf {
+    home.join("Library/Application Support/vimos/onboarded")
+}
+
+fn home_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp"))
+}
+
+/// True when the onboarding marker is missing: Settings hasn't been shown yet.
+fn first_launch() -> bool {
+    !onboarded_marker(&home_dir()).exists()
+}
+
+fn mark_onboarded(marker: &Path) -> std::io::Result<()> {
+    if let Some(dir) = marker.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(marker, b"")
+}
+
 fn handle(c: &mut Controller<MacPlatform>, command: Command) {
     if command == Command::Reload {
         let config = load_config();
         register_hotkeys(&config.hotkeys);
+        show_menu_bar_icon(config.general.menu_bar_icon);
         c.set_config(config);
         eprintln!("vimos: config reloaded");
     }
@@ -228,13 +269,16 @@ fn on_trusted(restarts: u32, can_exec: bool) -> OnTrusted {
 enum BeforeTrust {
     /// Reload config and hotkeys; there is no controller to hand the config to.
     Reload,
-    /// Needs the controller: tell the user permission is missing.
+    /// Doesn't need the controller.
+    OpenSettings,
+    /// Needs the controller: tell the user permission is missing, and show Settings.
     NeedsPermission,
 }
 
 fn before_trust(command: Command) -> BeforeTrust {
     match command {
         Command::Reload => BeforeTrust::Reload,
+        Command::Settings => BeforeTrust::OpenSettings,
         Command::Hint | Command::Scroll | Command::Grid | Command::Visual => {
             BeforeTrust::NeedsPermission
         }
@@ -245,16 +289,25 @@ fn before_trust(command: Command) -> BeforeTrust {
 fn on_command_before_trust(command: Command) {
     match before_trust(command) {
         BeforeTrust::Reload => {
-            register_hotkeys(&load_config().hotkeys);
+            let config = load_config();
+            register_hotkeys(&config.hotkeys);
+            show_menu_bar_icon(config.general.menu_bar_icon);
             eprintln!("vimos: config reloaded");
         }
-        BeforeTrust::NeedsPermission => eprintln!("vimos: needs Accessibility permission"),
+        BeforeTrust::OpenSettings => open_settings(),
+        BeforeTrust::NeedsPermission => {
+            eprintln!("vimos: needs Accessibility permission");
+            open_settings();
+        }
     }
 }
 
 /// Routes a socket or hotkey command (main thread) to the controller, or, before it
-/// exists, to `on_command_before_trust`.
+/// exists, to `on_command_before_trust`. Settings never needs the controller.
 fn on_command(command: Command) {
+    if command == Command::Settings {
+        return open_settings();
+    }
     // Already borrowed means we're inside the controller, so it exists.
     let started = CONTROLLER.with(|cell| cell.try_borrow().map_or(true, |c| c.is_some()));
     if started {
@@ -379,6 +432,23 @@ pub fn run() -> Result<(), String> {
     // Only once the socket is ours, so a duplicate daemon can't touch the status file.
     register_hotkeys(&config.hotkeys);
 
+    let status_item = StatusItem::new(
+        mtm,
+        Box::new(open_settings),
+        // Exit 0: the LaunchAgent only restarts a daemon that failed.
+        Box::new(|| std::process::exit(0)),
+    );
+    status_item.set_visible(config.general.menu_bar_icon);
+    STATUS_ITEM.with(|cell| *cell.borrow_mut() = Some(status_item));
+
+    if first_launch() {
+        open_settings();
+        let marker = onboarded_marker(&home_dir());
+        if let Err(e) = mark_onboarded(&marker) {
+            eprintln!("vimos: can't create {}: {e}", marker.display());
+        }
+    }
+
     if vimos_macos::ax::is_trusted() {
         start_controller(mtm, config)?;
     } else {
@@ -493,8 +563,9 @@ mod tests {
     }
 
     #[test]
-    fn before_trust_only_reload_runs() {
+    fn before_trust_only_reload_and_settings_run() {
         assert_eq!(before_trust(Command::Reload), BeforeTrust::Reload);
+        assert_eq!(before_trust(Command::Settings), BeforeTrust::OpenSettings);
         for c in [
             Command::Hint,
             Command::Scroll,
@@ -503,6 +574,27 @@ mod tests {
         ] {
             assert_eq!(before_trust(c), BeforeTrust::NeedsPermission);
         }
+    }
+
+    #[test]
+    fn onboarded_marker_lives_in_application_support() {
+        assert_eq!(
+            onboarded_marker(Path::new("/Users/me")),
+            PathBuf::from("/Users/me/Library/Application Support/vimos/onboarded")
+        );
+    }
+
+    #[test]
+    fn mark_onboarded_creates_dirs_and_marker() {
+        let home = std::env::temp_dir().join(format!("vimos-test-home-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let marker = onboarded_marker(&home);
+        assert!(!marker.exists());
+        mark_onboarded(&marker).unwrap();
+        assert!(marker.is_file());
+        // Again is fine.
+        mark_onboarded(&marker).unwrap();
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

@@ -27,6 +27,7 @@ pub fn parse_command(line: &str) -> Option<Command> {
         "reload" => Some(Command::Reload),
         "grid" => Some(Command::Grid),
         "visual" => Some(Command::Visual),
+        "settings" => Some(Command::Settings),
         _ => None,
     }
 }
@@ -85,6 +86,11 @@ mod tests {
         assert_eq!(parse_command("reload"), Some(Command::Reload));
         assert_eq!(parse_command("grid"), Some(Command::Grid));
         assert_eq!(parse_command("visual"), Some(Command::Visual));
+    }
+
+    #[test]
+    fn parse_accepts_settings() {
+        assert_eq!(parse_command("settings"), Some(Command::Settings));
     }
 
     #[test]

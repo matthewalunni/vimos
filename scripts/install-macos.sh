@@ -19,6 +19,8 @@ mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
 cp packaging/Info.plist "$STAGE/Contents/Info.plist"
 cp target/release/vimos "$STAGE/Contents/MacOS/vimos"
 cp packaging/AppIcon.icns "$STAGE/Contents/Resources/AppIcon.icns"
+# Menu bar icon (a template image: macOS tints it for light and dark menu bars).
+cp packaging/menubar.png packaging/menubar@2x.png "$STAGE/Contents/Resources/"
 # A stable signing identity keeps the Accessibility permission across rebuilds.
 codesign --force --options runtime --sign "$IDENTITY" "$STAGE"
 

@@ -10,3 +10,4 @@ pub mod overlay;
 pub mod platform;
 pub mod roles;
 pub mod rows;
+pub mod status_item;
