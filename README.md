@@ -35,7 +35,7 @@ Hint, grid and visual modes close after 10 seconds without a key. A mouse click 
 ends any mode. While a mode is open, vimos takes every plain key, but key combos with
 `Cmd`, `Ctrl` or `Option` still reach the app, so your window manager keys keep working.
 
-vimos has **no hotkeys of its own**: you bind those three commands to keys with whatever
+vimos has **no hotkeys of its own**: you bind those four commands to keys with whatever
 you already use (see [Hotkeys](#hotkeys)).
 
 ### The grid, step by step
@@ -88,15 +88,52 @@ closes by itself after 10 seconds without a key.
 
 Example: `Option-/`, `s`, `Space` clicks the middle of the window.
 
-### How visual mode works
+### Visual mode, step by step
 
-GPU-drawn terminals (Ghostty, kitty, WezTerm, Herdr) don't expose their text to
-Accessibility, so visual mode reads the screen instead: it captures the window, finds the
-words with macOS's on-device text recognition, and puts the labels on them. Then it
-selects by holding down a real mouse drag that your keys move. The terminal draws its
-own highlight, and `y` presses `Cmd-C`, so the copied text comes from the terminal and is
-exact even where the text recognition misreads a character. If new output scrolls the
-text while you select, the selection follows it, or is cancelled if the text is gone.
+Use visual mode to copy text from a terminal (Ghostty, Herdr, Terminal, iTerm2, kitty,
+WezTerm) or anywhere a mouse drag selects text, without touching the mouse.
+
+**1. Open it.** Press your visual key (`Option-v` in the examples here, or run
+`vimos visual`). After about half a second, every word in the focused window gets a
+yellow label. From scroll mode, `v` does the same on the outlined pane.
+
+**2. Pick where the selection starts.** Type the label on the first word you want.
+Or press `/`, type a few letters of that word, and press `Enter`: it starts at the first
+match. The search forgives small misreads and ignores case unless you type a capital.
+
+**3. Extend the selection.** Move with the keys below. The app highlights the selection
+as you go, the same as a mouse drag.
+
+**4. Press `y` to copy.** The selection is copied to the clipboard and visual mode closes.
+Paste it anywhere with `Cmd-V`.
+
+While visual mode is open:
+
+| Key | Does |
+|---|---|
+| label letters | Start the selection at that word |
+| `/` then text, `Enter` | Start at the first word that matches |
+| `h` / `l` | One character left / right |
+| `w` / `b` / `e` | Next word / back a word / end of the word |
+| `0` / `$` | Start / end of the line |
+| `j` / `k` | Line down / up |
+| `v` / `V` | Select characters / whole lines |
+| `y` | Copy and close |
+| `Esc` | Close without copying |
+
+To select whole lines, press `V` after picking the start. In scroll mode, `V` opens visual
+mode straight in whole-line selection.
+
+Example: to copy a file path at the end of an error line, press `Option-v`, type `/` and the
+start of the path, `Enter`, `$`, `y`.
+
+**How it works.** GPU-drawn terminals don't expose their text to Accessibility, so
+visual mode reads the window instead. It captures the window and finds the words with
+macOS's on-device text recognition. Then it selects by holding a real mouse drag that
+your keys move. `y` presses `Cmd-C`, so the text comes from the app itself and is exact,
+even where the text recognition misread a character. If new output scrolls the text
+while you select, the selection follows it, or closes with "text moved, selection
+cancelled" if the text is gone.
 
 ## Requirements
 
@@ -242,6 +279,17 @@ A missing or broken config falls back to defaults; `vimos doctor` shows any warn
 - **Electron apps (Slack, Discord, VS Code) start with few labels.** vimos switches on
   their accessibility support, and it takes effect the next time the app is brought to
   the front. Switch away and back once.
+- **Visual mode shows no labels**, or "vimos needs Screen Recording permission". Turn
+  on **Vimos** in System Settings → Privacy & Security → Screen & System Audio
+  Recording, then run `launchctl kickstart -k gui/$(id -u)/local.vimos`.
+- **In visual mode, nothing gets selected inside vim, tmux or htop.** Those programs
+  take the mouse for themselves, and vimos holds a key during its drag to get past them.
+  The right key depends on the terminal; set `select_modifier` for yours (see
+  [Config](#config)).
+- **Visual mode says "text moved, selection cancelled".** The text you picked scrolled
+  away or changed while you selected. Start again once the output settles.
+- **`y` copied nothing.** Check `~/Library/Logs/vimos.log` for "copy didn't reach the
+  clipboard".
 - **The keyboard feels stuck.** Press `Esc` or click the mouse. As a last resort:
   `launchctl kickstart -k gui/$(id -u)/local.vimos`.
 
