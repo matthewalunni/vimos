@@ -98,6 +98,10 @@ impl<P: Platform> Controller<P> {
         &self.platform
     }
 
+    pub fn platform_mut(&mut self) -> &mut P {
+        &mut self.platform
+    }
+
     pub fn set_config(&mut self, config: Config) {
         self.config = config;
     }

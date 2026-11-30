@@ -11,6 +11,7 @@ mod keymap;
 mod labels;
 mod scroll;
 mod search;
+mod settings_model;
 mod textgrid;
 mod visual;
 
@@ -26,5 +27,6 @@ pub use keymap::*;
 pub use labels::*;
 pub use scroll::*;
 pub use search::*;
+pub use settings_model::PageId;
 pub use textgrid::*;
 pub use visual::*;

@@ -2,7 +2,7 @@
 //! capture and workspace notifications all hop onto the main queue to reach the controller.
 //! The run loop, socket and hotkeys start at once; the controller only once Accessibility
 //! is granted.
-use crate::config_path::config_path;
+use crate::config_path::{config_path, write_config};
 use crate::controller::{Command, Controller};
 use crate::ipc;
 use block2::RcBlock;
@@ -18,11 +18,13 @@ use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
-use vimos_core::{Config, HINT_IDLE_TIMEOUT, Hotkeys};
+use vimos_core::{Config, ConfigDoc, HINT_IDLE_TIMEOUT, Hotkeys, PageId};
 use vimos_macos::hotkeys::{HotkeyRegistry, hotkey_list, status_lines};
 use vimos_macos::platform::MacPlatform;
+use vimos_macos::settings::{SettingsHost, SettingsWindow};
 use vimos_macos::status_item::StatusItem;
 use vimos_platform::CaptureEvent;
 
@@ -30,6 +32,10 @@ thread_local! {
     static CONTROLLER: RefCell<Option<Controller<MacPlatform>>> = const { RefCell::new(None) };
     static HOTKEYS: RefCell<Option<HotkeyRegistry>> = const { RefCell::new(None) };
     static STATUS_ITEM: RefCell<Option<StatusItem>> = const { RefCell::new(None) };
+    /// Created the first time it's opened, then kept.
+    static SETTINGS: RefCell<Option<SettingsWindow>> = const { RefCell::new(None) };
+    /// What the system said to each hotkey the last time they were registered.
+    static HOTKEY_STATUS: RefCell<Vec<(u32, bool)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Runs `f` on the controller (main thread only), then re-arms the hint idle timer.
@@ -77,10 +83,115 @@ fn load_config() -> Config {
     config
 }
 
-/// Opens the Settings window (main thread): from the menu bar, `vimos settings`, first
-/// launch, and commands that need a permission vimos doesn't have yet.
-fn open_settings() {
-    eprintln!("vimos: settings window not built yet");
+/// Opens the Settings window on `page` (main thread): from the menu bar, `vimos settings`,
+/// first launch, and commands that need a permission vimos doesn't have yet. False when it
+/// couldn't be opened.
+fn open_settings(page: PageId) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    SETTINGS.with(|cell| {
+        let Ok(mut settings) = cell.try_borrow_mut() else {
+            // Asked again while it's opening: it's already on its way.
+            return false;
+        };
+        settings
+            .get_or_insert_with(|| SettingsWindow::new(mtm, Rc::new(DaemonHost), config_path()))
+            .open(page);
+        true
+    })
+}
+
+/// The page Settings last showed: where the menu bar item and `vimos settings` reopen it.
+fn last_settings_page() -> PageId {
+    SETTINGS.with(|cell| {
+        cell.try_borrow()
+            .ok()
+            .and_then(|s| s.as_ref().map(SettingsWindow::page))
+            .unwrap_or_default()
+    })
+}
+
+/// The Settings window's way into the daemon (main thread only).
+struct DaemonHost;
+
+impl SettingsHost for DaemonHost {
+    fn config_text(&self) -> String {
+        read_config_text(&config_path()).unwrap_or_else(|e| {
+            eprintln!("vimos: {e}");
+            String::new()
+        })
+    }
+
+    fn save(&self, text: String) -> Result<(), String> {
+        save_config(&text)
+    }
+
+    fn permissions(&self) -> (bool, bool) {
+        let (accessibility, screen_recording) = permissions();
+        (
+            accessibility == Permission::Granted,
+            screen_recording == Permission::Granted,
+        )
+    }
+
+    fn suspend_hotkeys(&self) {
+        HOTKEYS.with(|cell| {
+            if let Some(reg) = cell.borrow_mut().as_mut() {
+                reg.suspend();
+            }
+        });
+    }
+
+    fn resume_hotkeys(&self) -> Vec<(u32, bool)> {
+        let results = HOTKEYS.with(|cell| {
+            cell.borrow_mut()
+                .as_mut()
+                .map(HotkeyRegistry::resume)
+                .unwrap_or_default()
+        });
+        HOTKEY_STATUS.with(|s| s.borrow_mut().clone_from(&results));
+        results
+    }
+
+    fn hotkey_status(&self) -> Vec<(u32, bool)> {
+        HOTKEY_STATUS.with(|s| s.borrow().clone())
+    }
+}
+
+/// The text of `config.toml`: empty when there is none, an error when it can't be read.
+fn read_config_text(path: &Path) -> Result<String, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("can't read {}: {e}", path.display())),
+    }
+}
+
+/// Whether `new` may replace a config file holding `current`: both must parse, so a file
+/// that wouldn't parse is never written and a broken one is never overwritten.
+fn may_replace(current: &str, new: &str) -> Result<(), String> {
+    ConfigDoc::parse(current).map_err(|e| format!("config.toml has an error: {e}"))?;
+    ConfigDoc::parse(new).map_err(|e| format!("not saved, the new config has an error: {e}"))?;
+    Ok(())
+}
+
+/// Writes `text` as `config.toml` and applies it everywhere, as if reloaded.
+fn save_config(text: &str) -> Result<(), String> {
+    let path = config_path();
+    may_replace(&read_config_text(&path)?, text)?;
+    write_config(text).map_err(|e| format!("can't write {}: {e}", path.display()))?;
+    let (config, warnings) = Config::parse(text);
+    for w in warnings {
+        eprintln!("vimos: {}: {w}", path.display());
+    }
+    register_hotkeys(&config.hotkeys);
+    show_menu_bar_icon(config.general.menu_bar_icon);
+    with_controller(move |c| {
+        c.platform_mut().set_font_size(config.hint.font_size);
+        c.set_config(config);
+    });
+    Ok(())
 }
 
 /// Shows or hides the menu bar icon (main thread), following `general.menu_bar_icon`.
@@ -152,6 +263,7 @@ fn register_hotkeys(hotkeys: &Hotkeys) {
         });
         reg.register(&keys)
     });
+    HOTKEY_STATUS.with(|s| s.borrow_mut().clone_from(&results));
     let lines = status_lines(&results, &keys);
     for l in &lines {
         eprintln!("vimos: {l}");
@@ -224,9 +336,13 @@ pub fn take_reopen_request() -> bool {
     REOPEN_SETTINGS.with(|r| r.replace(false))
 }
 
-/// Whether the Settings window is open (replaced by the real window in Task 8).
+/// Whether the Settings window is open.
 fn settings_window_open() -> bool {
-    false
+    // Borrowed means it's being opened right now.
+    SETTINGS.with(|cell| {
+        cell.try_borrow()
+            .map_or(true, |s| s.as_ref().is_some_and(SettingsWindow::is_open))
+    })
 }
 
 /// Delay before trust poll number `attempt` (0-based): every 2 s for the first minute,
@@ -294,10 +410,12 @@ fn on_command_before_trust(command: Command) {
             show_menu_bar_icon(config.general.menu_bar_icon);
             eprintln!("vimos: config reloaded");
         }
-        BeforeTrust::OpenSettings => open_settings(),
+        BeforeTrust::OpenSettings => {
+            open_settings(last_settings_page());
+        }
         BeforeTrust::NeedsPermission => {
             eprintln!("vimos: needs Accessibility permission");
-            open_settings();
+            open_settings(PageId::General);
         }
     }
 }
@@ -306,7 +424,8 @@ fn on_command_before_trust(command: Command) {
 /// exists, to `on_command_before_trust`. Settings never needs the controller.
 fn on_command(command: Command) {
     if command == Command::Settings {
-        return open_settings();
+        open_settings(last_settings_page());
+        return;
     }
     // Already borrowed means we're inside the controller, so it exists.
     let started = CONTROLLER.with(|cell| cell.try_borrow().map_or(true, |c| c.is_some()));
@@ -434,20 +553,30 @@ pub fn run() -> Result<(), String> {
 
     let status_item = StatusItem::new(
         mtm,
-        Box::new(open_settings),
+        Box::new(|| {
+            open_settings(last_settings_page());
+        }),
         // Exit 0: the LaunchAgent only restarts a daemon that failed.
         Box::new(|| std::process::exit(0)),
     );
     status_item.set_visible(config.general.menu_bar_icon);
     STATUS_ITEM.with(|cell| *cell.borrow_mut() = Some(status_item));
 
-    if first_launch() {
-        open_settings();
-        let marker = onboarded_marker(&home_dir());
-        if let Err(e) = mark_onboarded(&marker) {
-            eprintln!("vimos: can't create {}: {e}", marker.display());
+    // Once the run loop is going, so the app can activate itself in front.
+    let reopen = take_reopen_request();
+    DispatchQueue::main().exec_async(move || {
+        if reopen {
+            // Re-exec'd after a grant while Settings was open: bring it back.
+            open_settings(PageId::General);
         }
-    }
+        // Only marked once the window really opened, so a failed first launch tries again.
+        if first_launch() && open_settings(PageId::General) {
+            let marker = onboarded_marker(&home_dir());
+            if let Err(e) = mark_onboarded(&marker) {
+                eprintln!("vimos: can't create {}: {e}", marker.display());
+            }
+        }
+    });
 
     if vimos_macos::ax::is_trusted() {
         start_controller(mtm, config)?;
@@ -595,6 +724,30 @@ mod tests {
         // Again is fine.
         mark_onboarded(&marker).unwrap();
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn saves_only_a_parsable_config_over_a_parsable_one() {
+        assert_eq!(
+            may_replace("", "[general]\nmenu_bar_icon = false\n"),
+            Ok(())
+        );
+        let broken_new = may_replace("", "[general\n").unwrap_err();
+        assert!(broken_new.starts_with("not saved"), "{broken_new}");
+        let broken_old = may_replace("[hint\n", "").unwrap_err();
+        assert!(
+            broken_old.starts_with("config.toml has an error"),
+            "{broken_old}"
+        );
+    }
+
+    #[test]
+    fn missing_config_reads_as_empty() {
+        let path =
+            std::env::temp_dir().join(format!("vimos-no-config-{}.toml", std::process::id()));
+        assert_eq!(read_config_text(&path), Ok(String::new()));
+        // A directory can't be read as text: that's an error, not an empty config.
+        assert!(read_config_text(&std::env::temp_dir()).is_err());
     }
 
     #[test]
