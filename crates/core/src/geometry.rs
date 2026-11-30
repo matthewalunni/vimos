@@ -7,6 +7,13 @@ pub struct Rect {
     pub h: f64,
 }
 
+/// A point in screen points, origin at the top-left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
+
 impl Rect {
     pub fn area(&self) -> f64 {
         self.w.max(0.0) * self.h.max(0.0)
