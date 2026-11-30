@@ -1,5 +1,7 @@
 //! `vimos daemon`: an accessory NSApplication on the main thread. Socket commands, key
 //! capture and workspace notifications all hop onto the main queue to reach the controller.
+//! The run loop, socket and hotkeys start at once; the controller only once Accessibility
+//! is granted.
 use crate::config_path::config_path;
 use crate::controller::{Command, Controller};
 use crate::ipc;
@@ -12,7 +14,8 @@ use objc2_app_kit::{
     NSWorkspaceDidLaunchApplicationNotification,
 };
 use objc2_foundation::{NSNotification, NSOperationQueue};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::sync::Arc;
 use std::time::Duration;
@@ -101,8 +104,7 @@ fn register_hotkeys(hotkeys: &Hotkeys) {
         let reg = reg.get_or_insert_with(|| {
             HotkeyRegistry::new(Box::new(|id| {
                 if let Some(command) = hotkey_command(id) {
-                    DispatchQueue::main()
-                        .exec_async(move || with_controller(move |c| handle(c, command)));
+                    DispatchQueue::main().exec_async(move || on_command(command));
                 }
             }))
         });
@@ -135,70 +137,163 @@ fn pid_of(n: &NSNotification) -> Option<i32> {
         .map(|app| app.processIdentifier())
 }
 
-/// Without Accessibility permission nothing works. Ask once, then wait for it instead of
-/// exiting, so launchd's KeepAlive doesn't restart the daemon in a loop.
-///
-/// macOS caches the answer inside a running process, so a grant made while we wait is
-/// never seen here. Instead a fresh `vimos trusted` child is asked every 2 s; once it says
-/// yes, this process replaces itself with a fresh copy of the daemon.
-fn wait_for_accessibility() {
-    const REEXECED: &str = "VIMOS_REEXECED";
-    if std::env::var_os(REEXECED).is_some() {
-        // Already restarted once for a grant. If the fresh process still disagrees, don't
-        // loop: carry on and let startup fail (launchd throttles the retry).
-        return;
-    }
-    if vimos_macos::ax::prompt_for_trust() {
-        return;
-    }
-    eprintln!(
-        "vimos: waiting for Accessibility permission (System Settings → Privacy & Security → Accessibility → Vimos)"
-    );
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
-    let mut waited = 0u32;
-    loop {
-        std::thread::sleep(Duration::from_secs(if waited < 30 { 2 } else { 15 }));
-        waited += 1;
-        let granted = std::process::Command::new(&exe)
-            .arg("trusted")
-            .status()
-            .is_ok_and(|s| s.success());
+/// Whether a permission vimos needs is granted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permission {
+    Granted,
+    Missing,
+}
+
+impl From<bool> for Permission {
+    fn from(granted: bool) -> Self {
         if granted {
-            eprintln!("vimos: Accessibility permission granted, restarting");
-            use std::os::unix::process::CommandExt;
-            let err = std::process::Command::new(&exe)
-                .arg("daemon")
-                .env(REEXECED, "1")
-                .exec();
-            eprintln!("vimos: restart failed: {err}");
-            std::process::exit(1);
+            Permission::Granted
+        } else {
+            Permission::Missing
         }
     }
 }
 
-pub fn run() -> Result<(), String> {
-    let mtm = MainThreadMarker::new().ok_or("vimos daemon must run on the main thread")?;
-    let app = NSApplication::sharedApplication(mtm);
-    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+/// (Accessibility, Screen Recording) for this process.
+///
+/// macOS caches the Accessibility answer inside a running process: a grant made after
+/// launch only shows up here once the daemon has re-exec'd itself (see `poll_for_trust`).
+pub fn permissions() -> (Permission, Permission) {
+    (
+        vimos_macos::ax::is_trusted().into(),
+        vimos_macos::ocr::screen_recording_allowed().into(),
+    )
+}
 
-    wait_for_accessibility();
-    let config = load_config();
+/// Set on the re-exec after a grant, so a fresh process that still isn't trusted doesn't
+/// restart itself in a loop.
+const REEXECED: &str = "VIMOS_REEXECED";
+/// Set on the re-exec after a grant when the Settings window was open, to reopen it.
+const OPEN_SETTINGS: &str = "VIMOS_OPEN_SETTINGS";
+
+thread_local! {
+    static REOPEN_SETTINGS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// True once if this process was started by a re-exec that wants Settings reopened.
+pub fn take_reopen_request() -> bool {
+    REOPEN_SETTINGS.with(|r| r.replace(false))
+}
+
+/// Whether the Settings window is open (replaced by the real window in Task 8).
+fn settings_window_open() -> bool {
+    false
+}
+
+/// Delay before trust poll number `attempt` (0-based): every 2 s for the first minute,
+/// then every 15 s.
+fn poll_interval(attempt: u32) -> Duration {
+    Duration::from_secs(if attempt < 30 { 2 } else { 15 })
+}
+
+/// What a command does before the controller exists (no Accessibility permission yet).
+#[derive(Debug, PartialEq, Eq)]
+enum BeforeTrust {
+    /// Reload config and hotkeys; there is no controller to hand the config to.
+    Reload,
+    /// Needs the controller: tell the user permission is missing.
+    NeedsPermission,
+}
+
+fn before_trust(command: Command) -> BeforeTrust {
+    match command {
+        Command::Reload => BeforeTrust::Reload,
+        Command::Hint | Command::Scroll | Command::Grid | Command::Visual => {
+            BeforeTrust::NeedsPermission
+        }
+    }
+}
+
+/// A socket or hotkey command arriving before Accessibility is granted (main thread).
+fn on_command_before_trust(command: Command) {
+    match before_trust(command) {
+        BeforeTrust::Reload => {
+            register_hotkeys(&load_config().hotkeys);
+            eprintln!("vimos: config reloaded");
+        }
+        BeforeTrust::NeedsPermission => eprintln!("vimos: needs Accessibility permission"),
+    }
+}
+
+/// Routes a socket or hotkey command (main thread) to the controller, or, before it
+/// exists, to `on_command_before_trust`.
+fn on_command(command: Command) {
+    // Already borrowed means we're inside the controller, so it exists.
+    let started = CONTROLLER.with(|cell| cell.try_borrow().map_or(true, |c| c.is_some()));
+    if started {
+        with_controller(move |c| handle(c, command));
+    } else {
+        on_command_before_trust(command);
+    }
+}
+
+/// Builds the controller. Needs Accessibility permission.
+fn start_controller(mtm: MainThreadMarker, config: Config) -> Result<(), String> {
     let platform = MacPlatform::new(mtm, config.hint.font_size).map_err(|e| {
         format!("{e}. Grant Accessibility to the app running vimos (System Settings → Privacy & Security → Accessibility).")
     })?;
     platform.prime_running();
-
     let sink = Arc::new(|e: CaptureEvent| {
         DispatchQueue::main().exec_async(move || with_controller(move |c| c.on_event(e)))
     });
-    let hotkeys = config.hotkeys.clone();
     CONTROLLER.with(|cell| *cell.borrow_mut() = Some(Controller::new(platform, config, sink)));
+    Ok(())
+}
 
-    match ipc::listen(|command| {
-        DispatchQueue::main().exec_async(move || with_controller(move |c| handle(c, command)))
-    }) {
+/// Without Accessibility permission the controller can't be built. Since macOS caches the
+/// answer inside a running process, a grant is never seen here: instead a fresh
+/// `vimos trusted` child is asked on a timer (off the main thread), and once it says yes
+/// this process replaces itself with a fresh copy of the daemon.
+fn poll_for_trust(exe: PathBuf, attempt: u32) {
+    let when = DispatchTime::try_from(poll_interval(attempt)).unwrap_or(DispatchTime::NOW);
+    let _ = DispatchQueue::main().after(when, move || {
+        std::thread::spawn(move || {
+            let granted = std::process::Command::new(&exe)
+                .arg("trusted")
+                .status()
+                .is_ok_and(|s| s.success());
+            DispatchQueue::main().exec_async(move || {
+                if granted {
+                    restart(&exe);
+                } else {
+                    poll_for_trust(exe, attempt + 1);
+                }
+            });
+        });
+    });
+}
+
+/// Replaces this process with a fresh daemon (main thread), reopening Settings if open.
+fn restart(exe: &Path) -> ! {
+    eprintln!("vimos: Accessibility permission granted, restarting");
+    use std::os::unix::process::CommandExt;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg("daemon").env(REEXECED, "1");
+    if settings_window_open() {
+        cmd.env(OPEN_SETTINGS, "general");
+    }
+    let err = cmd.exec();
+    eprintln!("vimos: restart failed: {err}");
+    std::process::exit(1);
+}
+
+pub fn run() -> Result<(), String> {
+    let mtm = MainThreadMarker::new().ok_or("vimos daemon must run on the main thread")?;
+    if std::env::var_os(OPEN_SETTINGS).is_some() {
+        REOPEN_SETTINGS.with(|r| r.set(true));
+        // SAFETY: no other threads exist yet (the socket listener starts below).
+        unsafe { std::env::remove_var(OPEN_SETTINGS) };
+    }
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+
+    let config = load_config();
+    match ipc::listen(|command| DispatchQueue::main().exec_async(move || on_command(command))) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
             // Exit cleanly so launchd (KeepAlive on failure only) doesn't keep retrying.
@@ -214,7 +309,27 @@ pub fn run() -> Result<(), String> {
     }
 
     // Only once the socket is ours, so a duplicate daemon can't touch the status file.
-    register_hotkeys(&hotkeys);
+    register_hotkeys(&config.hotkeys);
+
+    if vimos_macos::ax::is_trusted() {
+        start_controller(mtm, config)?;
+    } else if std::env::var_os(REEXECED).is_some() {
+        // Already restarted once for a grant and this process still disagrees: don't
+        // loop. Stay up without a controller until vimos is restarted.
+        eprintln!(
+            "vimos: still no Accessibility permission after restarting; restart vimos once it is granted"
+        );
+    } else {
+        // Asks macOS to show its prompt; the answer is cached, so poll from a child.
+        vimos_macos::ax::prompt_for_trust();
+        eprintln!(
+            "vimos: waiting for Accessibility permission (System Settings → Privacy & Security → Accessibility → Vimos)"
+        );
+        match std::env::current_exe() {
+            Ok(exe) => poll_for_trust(exe, 0),
+            Err(e) => eprintln!("vimos: can't find own executable to restart after a grant: {e}"),
+        }
+    }
 
     let center = NSWorkspace::sharedWorkspace().notificationCenter();
     let main_queue = NSOperationQueue::mainQueue();
@@ -264,4 +379,36 @@ pub fn run() -> Result<(), String> {
     app.run();
     drop(tokens);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn polls_every_2s_for_a_minute_then_every_15s() {
+        assert_eq!(poll_interval(0), Duration::from_secs(2));
+        assert_eq!(poll_interval(29), Duration::from_secs(2));
+        assert_eq!(poll_interval(30), Duration::from_secs(15));
+        assert_eq!(poll_interval(500), Duration::from_secs(15));
+    }
+
+    #[test]
+    fn before_trust_only_reload_runs() {
+        assert_eq!(before_trust(Command::Reload), BeforeTrust::Reload);
+        for c in [
+            Command::Hint,
+            Command::Scroll,
+            Command::Grid,
+            Command::Visual,
+        ] {
+            assert_eq!(before_trust(c), BeforeTrust::NeedsPermission);
+        }
+    }
+
+    #[test]
+    fn permission_from_bool() {
+        assert_eq!(Permission::from(true), Permission::Granted);
+        assert_eq!(Permission::from(false), Permission::Missing);
+    }
 }

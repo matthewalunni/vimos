@@ -37,8 +37,8 @@ fn main() {
 }
 
 fn doctor() -> i32 {
-    // This checks the terminal running `vimos doctor`; the daemon's own permission shows
-    // up as "running" below (it waits, not listening, until it is granted).
+    // This checks the terminal running `vimos doctor`, not the daemon; a daemon without
+    // permission still answers on its socket and logs that it's waiting for it.
     let trusted = vimos_macos::ax::is_trusted();
     println!(
         "accessibility permission (this terminal): {}",
@@ -57,7 +57,7 @@ fn doctor() -> i32 {
         if running {
             "running"
         } else {
-            "not running — or waiting for Accessibility permission for Vimos; see ~/Library/Logs/vimos.log"
+            "not running — see ~/Library/Logs/vimos.log"
         },
         sock.display()
     );
