@@ -47,7 +47,19 @@ for attempt in 1 2 3 4 5; do
     sleep 1
 done
 
+# vimos has its own hotkeys now; old bindings in a hotkey tool would run a mode twice.
+warn_old_bindings() {
+    for f in "$HOME/.aerospace.toml" "$HOME/.skhdrc"; do
+        [ -f "$f" ] || continue
+        if grep -qF -e 'vimos ' -e '/vimos' "$f" 2>/dev/null; then
+            echo "vimos now has its own hotkeys (Option-; . / v). Remove the vimos bindings from $f, or clear the vimos hotkeys in Settings, so one key doesn't run a mode twice."
+        fi
+    done
+    return 0
+}
+
 echo "Installed $APP (signed: $IDENTITY) and started it at login."
 echo "CLI: $BIN → $APP/Contents/MacOS/vimos"
 echo "If 'vimos doctor' says permission is missing, allow Vimos in"
 echo "System Settings → Privacy & Security → Accessibility."
+warn_old_bindings
