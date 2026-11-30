@@ -40,7 +40,13 @@ impl ConfigDoc {
                 t.set_implicit(!is_leaf);
                 Item::Table(t)
             });
-            if !entry.is_table() {
+            if entry.is_inline_table() {
+                // Keep what the user wrote inside it.
+                let inline = std::mem::take(entry);
+                let mut t = inline.into_table().expect("checked inline table");
+                t.set_implicit(!is_leaf);
+                *entry = Item::Table(t);
+            } else if !entry.is_table() {
                 *entry = Item::Table(Table::new());
             }
             table = entry.as_table_mut().expect("just made a table");
@@ -126,6 +132,35 @@ mod tests {
         let mut d = ConfigDoc::parse("").unwrap();
         d.set_bool(&["hint"], "on", true);
         assert_eq!(d.to_string(), "[hint]\non = true\n");
+    }
+
+    #[test]
+    fn inline_table_parents_keep_their_content() {
+        let mut d = ConfigDoc::parse("keys = { scroll = { up = \"k\" } }\n").unwrap();
+        d.set_str(&["keys", "scroll"], "down", "m");
+        let out = d.to_string();
+        let (c, warnings) = Config::parse(&out);
+        assert!(warnings.is_empty(), "{warnings:?}\n{out}");
+        let key = |ch| Key::Char {
+            c: ch,
+            shift: false,
+        };
+        assert_eq!(c.keys.scroll.action_for(key('k')), Some(ScrollAction::Up));
+        assert_eq!(c.keys.scroll.action_for(key('m')), Some(ScrollAction::Down));
+    }
+
+    #[test]
+    fn dotted_parents_keep_their_content() {
+        let mut d = ConfigDoc::parse("keys.scroll.up = \"k\"\n").unwrap();
+        d.set_str(&["keys", "grid"], "click", "enter");
+        let out = d.to_string();
+        let (c, warnings) = Config::parse(&out);
+        assert!(warnings.is_empty(), "{warnings:?}\n{out}");
+        assert_eq!(c.keys.grid, {
+            let (g, _) = Config::parse("[keys.grid]\nclick = \"enter\"\n");
+            g.keys.grid
+        });
+        assert!(out.contains("up = \"k\""), "{out}");
     }
 
     #[test]
