@@ -4,7 +4,8 @@ use std::path::Path;
 
 const DEFAULT_ALPHABET: &str = "asdfghjkl";
 const DEFAULT_FONT_SIZE: f64 = 13.0;
-const DEFAULT_LINE: f64 = 40.0;
+/// How far `j`/`k`/`h`/`l` scroll in a pane only the wheel moves (`scroll.line`).
+pub const DEFAULT_LINE: f64 = 40.0;
 
 /// How to activate a hinted element in a given app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Default)]
@@ -44,7 +45,10 @@ pub struct HintConfig {
 
 impl Default for HintConfig {
     fn default() -> Self {
-        HintConfig { alphabet: DEFAULT_ALPHABET.into(), font_size: DEFAULT_FONT_SIZE }
+        HintConfig {
+            alphabet: DEFAULT_ALPHABET.into(),
+            font_size: DEFAULT_FONT_SIZE,
+        }
     }
 }
 
@@ -83,17 +87,24 @@ impl Config {
         };
         let alphabet = normalize_alphabet(&config.hint.alphabet);
         if alphabet.chars().count() < 2 {
-            warnings.push(format!("hint.alphabet {:?} needs at least 2 different letters, using {DEFAULT_ALPHABET:?}", config.hint.alphabet));
+            warnings.push(format!(
+                "hint.alphabet {:?} needs at least 2 different letters, using {DEFAULT_ALPHABET:?}",
+                config.hint.alphabet
+            ));
             config.hint.alphabet = DEFAULT_ALPHABET.into();
         } else {
             config.hint.alphabet = alphabet;
         }
         if !positive(config.hint.font_size) {
-            warnings.push(format!("hint.font_size must be positive, using {DEFAULT_FONT_SIZE}"));
+            warnings.push(format!(
+                "hint.font_size must be positive, using {DEFAULT_FONT_SIZE}"
+            ));
             config.hint.font_size = DEFAULT_FONT_SIZE;
         }
         if !positive(config.scroll.line) {
-            warnings.push(format!("scroll.line must be positive, using {DEFAULT_LINE}"));
+            warnings.push(format!(
+                "scroll.line must be positive, using {DEFAULT_LINE}"
+            ));
             config.scroll.line = DEFAULT_LINE;
         }
         (config, warnings)
@@ -104,7 +115,13 @@ impl Config {
         match std::fs::read_to_string(path) {
             Ok(text) => Config::parse(&text),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::default(), Vec::new()),
-            Err(e) => (Config::default(), vec![format!("can't read {}: {e}, using defaults", path.display())]),
+            Err(e) => (
+                Config::default(),
+                vec![format!(
+                    "can't read {}: {e}, using defaults",
+                    path.display()
+                )],
+            ),
         }
     }
 
@@ -118,7 +135,11 @@ impl Config {
             return m;
         }
         match app_id {
-            "com.mitchellh.ghostty" | "dev.herdr.app" | "net.kovidgoyal.kitty" | "com.github.wez.wezterm" | "org.alacritty" => SelectModifier::Shift,
+            "com.mitchellh.ghostty"
+            | "dev.herdr.app"
+            | "net.kovidgoyal.kitty"
+            | "com.github.wez.wezterm"
+            | "org.alacritty" => SelectModifier::Shift,
             "com.apple.Terminal" => SelectModifier::Fn,
             "com.googlecode.iterm2" => SelectModifier::Option,
             _ => SelectModifier::None,
@@ -167,18 +188,36 @@ mod tests {
     #[test]
     fn terminals_get_their_select_modifier_by_default() {
         let (c, _) = Config::parse("");
-        assert_eq!(c.select_modifier_for("com.mitchellh.ghostty"), SelectModifier::Shift);
-        assert_eq!(c.select_modifier_for("dev.herdr.app"), SelectModifier::Shift);
-        assert_eq!(c.select_modifier_for("com.apple.Terminal"), SelectModifier::Fn);
-        assert_eq!(c.select_modifier_for("com.googlecode.iterm2"), SelectModifier::Option);
-        assert_eq!(c.select_modifier_for("com.google.Chrome"), SelectModifier::None);
+        assert_eq!(
+            c.select_modifier_for("com.mitchellh.ghostty"),
+            SelectModifier::Shift
+        );
+        assert_eq!(
+            c.select_modifier_for("dev.herdr.app"),
+            SelectModifier::Shift
+        );
+        assert_eq!(
+            c.select_modifier_for("com.apple.Terminal"),
+            SelectModifier::Fn
+        );
+        assert_eq!(
+            c.select_modifier_for("com.googlecode.iterm2"),
+            SelectModifier::Option
+        );
+        assert_eq!(
+            c.select_modifier_for("com.google.Chrome"),
+            SelectModifier::None
+        );
     }
 
     #[test]
     fn config_overrides_select_modifier() {
         let (c, w) = Config::parse("[apps.\"com.mitchellh.ghostty\"]\nselect_modifier = \"none\"");
         assert!(w.is_empty(), "{w:?}");
-        assert_eq!(c.select_modifier_for("com.mitchellh.ghostty"), SelectModifier::None);
+        assert_eq!(
+            c.select_modifier_for("com.mitchellh.ghostty"),
+            SelectModifier::None
+        );
         assert_eq!(c.prefer_for("com.mitchellh.ghostty"), Prefer::Press);
     }
 

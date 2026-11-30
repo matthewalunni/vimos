@@ -1,3 +1,5 @@
+<img src="docs/images/icon.png" alt="vimos icon: a goldenrod V over an olive diamond" width="128">
+
 # vimos
 
 Keyboard hints for every macOS app. Press a key and every clickable thing in the focused
@@ -10,6 +12,10 @@ It works the way Vimium works in a browser, but for Finder, Messages, Slack, Dis
 System Settings and most other apps. It reads the macOS Accessibility tree and draws
 labels over the window; nothing is injected into the apps.
 
+<img src="docs/images/hint-calculator.png" alt="Calculator with a yellow label on every button: F, G, H, J on the top row, then K, L, AA, AS and so on" width="230">
+
+*Hint mode in Calculator. Type `ad` to press 4, `sg` to press =.*
+
 Part of [vim-everywhere](https://github.com/matthewalunni/vim-everywhere).
 
 > Status: personal project, used daily. Tested on macOS 26 on Apple Silicon. Linux
@@ -20,7 +26,7 @@ Part of [vim-everywhere](https://github.com/matthewalunni/vim-everywhere).
 | Command | Does |
 |---|---|
 | `vimos hint` | Labels everything clickable in the focused window. Type a label to click it (the letters you've typed dim). `Shift` on the last letter right-clicks. `Esc`, or running `vimos hint` again, cancels. |
-| `vimos scroll` | Scroll mode on the focused pane, shown with a yellow outline. `j`/`k` move one row (they send arrow keys), `h`/`l` left/right, `d`/`u` half a page, `gg`/`G` top/bottom, `Tab` next pane, `Esc` or `i` to leave. |
+| `vimos scroll` | Scroll mode on the focused pane, shown with a yellow outline. `j`/`k` move one row, `h`/`l` left/right, `d`/`u` half a page, `gg`/`G` to the first/last row, `Tab` next pane, `Esc` or `i` to leave. In lists (Finder, sidebars, tables) every key moves the selection, so they work together; elsewhere `d`/`u`/`gg`/`G` scroll the view. |
 | `/` (in scroll mode) | nvim-like search of what's in view in the pane. Type to outline matches (smartcase: case-insensitive unless you type a capital), `Enter` selects the current match, `n`/`N` go to the next/previous one, `Esc` clears. |
 | `vimos visual` | Selects text with the keyboard, in any terminal or app where dragging selects text. Every word gets a label: type one to start there, or `/` and a few letters, then `Enter`. Extend with `h`/`l`, `w`/`b`/`e`, `0`/`$`, `j`/`k`; `v`/`V` switch between characters and whole lines; `y` copies and exits; `Esc` cancels. Also `v`/`V` in scroll mode, on that pane. |
 | `vimos grid` | Splits the window 3×3, lettered `q w e` / `a s d` / `z x c`. Each letter zooms into that cell, `Backspace` zooms out, `Space` clicks the centre (`Shift+Space` right-clicks), `Esc` cancels. For canvases, games and anything without labels. |
@@ -31,6 +37,56 @@ ends any mode. While a mode is open, vimos takes every plain key, but key combos
 
 vimos has **no hotkeys of its own**: you bind those three commands to keys with whatever
 you already use (see [Hotkeys](#hotkeys)).
+
+### The grid, step by step
+
+Use the grid where hint mode finds nothing to label: canvases, games, the iOS Simulator,
+or any spot that isn't a button. It narrows down to a point in a few keys, then clicks
+there.
+
+The nine letters match the left side of your keyboard, so each key sits where its cell
+is:
+
+```
+q w e        top-left     top      top-right
+a s d   →    left        middle    right
+z x c        bottom-left  bottom   bottom-right
+```
+
+**1. Open the grid.** Press your grid key (`Option-/` in the examples here, or run
+`vimos grid`). The focused window splits into 9 cells.
+
+<img src="docs/images/grid-1.png" alt="A TextEdit window split into a 3 by 3 grid with yellow lines, each cell labelled Q W E, A S D, Z X C" width="600">
+
+**2. Press the letter of the cell your target is in.** The grid shrinks into that cell
+and splits it into 9 again. Here `q` zoomed into the top-left cell:
+
+<img src="docs/images/grid-2.png" alt="The same window after pressing q: a smaller 3 by 3 grid covers only the top-left ninth of the window" width="600">
+
+**3. Keep going until a cell sits on your target.** Each letter makes the cells 3 times
+smaller. One or two letters is usually enough, three for something tiny. Here `q` then
+`a`:
+
+<img src="docs/images/grid-3.png" alt="After pressing q then a: a very small 3 by 3 grid over a few lines of text" width="600">
+
+**4. Press `Space` to click the centre of the current area.** The grid closes and the
+click lands there. `Shift+Space` right-clicks instead.
+
+While the grid is open:
+
+| Key | Does |
+|---|---|
+| `q w e a s d z x c` | Zoom into that cell |
+| `Space` | Click the centre of the current area |
+| `Shift+Space` | Right-click it |
+| `Backspace` | Zoom back out one level |
+| `Esc` | Close the grid without clicking |
+
+The cell labels are drawn as capitals, but you type them lowercase. When cells get too
+small to split (under 6 points), more letters are ignored; press `Space`. The grid also
+closes by itself after 10 seconds without a key.
+
+Example: `Option-/`, `s`, `Space` clicks the middle of the window.
 
 ### How visual mode works
 
@@ -52,6 +108,11 @@ text while you select, the selection follows it, or is cancelled if the text is 
 
 ## Install
 
+There's no download yet: you build vimos from source with one script. Setup takes three
+steps, and you only do it once per Mac.
+
+**1. Build and install.**
+
 ```sh
 git clone https://github.com/matthewalunni/vimos.git
 cd vimos
@@ -63,19 +124,27 @@ The script:
 1. builds a release binary,
 2. wraps it in `~/Applications/Vimos.app` (no Dock icon) and code-signs it,
 3. links the command to `~/.local/bin/vimos`,
-4. starts it now and at every login, with a LaunchAgent named `local.vimos`.
+4. starts vimos now and at every login, with a LaunchAgent named `local.vimos`.
 
-Then **grant Accessibility permission**: macOS shows a prompt, or go to System Settings →
-Privacy & Security → Accessibility and turn on **Vimos**. vimos waits for this and starts
-working within a couple of seconds, with no restart needed. Visual mode also needs
-**Screen Recording** permission, asked for the first time you use it (System Settings →
-Privacy & Security → Screen & System Audio Recording → **Vimos**). Check with:
+You never start vimos yourself. It runs in the background, starts at login and restarts
+if it stops. That one background process covers every app.
+
+**2. Grant Accessibility permission.** macOS shows a prompt. If it doesn't, go to System
+Settings → Privacy & Security → Accessibility and turn on **Vimos**. vimos waits for
+the permission and starts working within a couple of seconds, with no restart needed.
+Visual mode also needs **Screen Recording** permission, asked for the first time you use
+it (System Settings → Privacy & Security → Screen & System Audio Recording → **Vimos**).
+Check with:
 
 ```sh
 vimos doctor
 ```
 
 Make sure `~/.local/bin` is on your `PATH`.
+
+**3. Bind the keys.** vimos has no hotkeys of its own. Bind `vimos hint`, `vimos scroll`
+and `vimos grid` in your hotkey tool (see [Hotkeys](#hotkeys)). After that, press a key
+in any app.
 
 ### Signing: with or without an Apple developer certificate
 
@@ -202,14 +271,18 @@ Then remove Vimos from System Settings → Privacy & Security → Accessibility.
 - Visual mode selects only what's on screen, and its labels and `/` follow what the text
   recognition read, which is less reliable for small or unusual fonts (Terminal.app's
   default font reads worst). The copied text is always exact.
-- Some apps report no scrollable panes (Messages), so scroll mode has nothing to work on
-  there; hints and the grid still work.
+- Catalyst apps (Messages) have no ordinary scroll panes. vimos finds their panes another
+  way, the conversation list and the chat in Messages, and scrolls them with the mouse
+  wheel: `j`/`k` by `scroll.line` (40 pt), `d`/`u` half a page, `gg`/`G` to the ends, `Tab`
+  to the other pane. It starts on the pane holding the focused field, so the chat while
+  you're typing. `/` search doesn't work there. An app with no panes at all gets the whole
+  window scrolled at its centre the same way.
 - A few apps answer accessibility queries slowly (Messages takes about 0.2 s), so labels
   appear with a short delay.
 
 ## How it works
 
-A small daemon (`vimos daemon`, started by the LaunchAgent) owns the Accessibility
+A small background process (`vimos daemon`, started by the LaunchAgent) owns the Accessibility
 permission. The `vimos hint|scroll|grid|visual` commands send one line to it over a Unix socket.
 To label a window it walks that window's accessibility tree, keeps what can be pressed and
 is visible, and draws labels on a transparent, click-through panel that never takes

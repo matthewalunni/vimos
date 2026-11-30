@@ -4,7 +4,10 @@ use crate::keys::key_from_code;
 use core_foundation::base::TCFType;
 use core_foundation::mach_port::CFMachPortRef;
 use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes};
-use core_graphics::event::{CGEventFlags, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType, CallbackResult, EventField};
+use core_graphics::event::{
+    CGEventFlags, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement,
+    CGEventType, CallbackResult, EventField,
+};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use vimos_platform::{CaptureEvent, KeyCapture, PlatformError, Result};
@@ -33,10 +36,19 @@ impl Capture {
             CGEventTapLocation::Session,
             CGEventTapPlacement::HeadInsertEventTap,
             CGEventTapOptions::Default,
-            vec![CGEventType::KeyDown, CGEventType::KeyUp, CGEventType::LeftMouseDown, CGEventType::RightMouseDown, CGEventType::OtherMouseDown],
+            vec![
+                CGEventType::KeyDown,
+                CGEventType::KeyUp,
+                CGEventType::LeftMouseDown,
+                CGEventType::RightMouseDown,
+                CGEventType::OtherMouseDown,
+            ],
             move |_proxy, kind, event| {
-                if !matches!(kind, CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput)
-                    && event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA) == crate::input::MARKER
+                if !matches!(
+                    kind,
+                    CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput
+                ) && event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA)
+                    == crate::input::MARKER
                 {
                     // Our own arrows and clicks go to the app and never end a mode.
                     return CallbackResult::Keep;
@@ -51,10 +63,15 @@ impl Capture {
                 };
                 match kind {
                     CGEventType::KeyDown => {
-                        let code = event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE) as u16;
+                        let code = event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE)
+                            as u16;
                         let flags = event.get_flags();
                         let shift = flags.contains(CGEventFlags::CGEventFlagShift);
-                        let mods = flags.intersects(CGEventFlags::CGEventFlagCommand | CGEventFlags::CGEventFlagControl | CGEventFlags::CGEventFlagAlternate);
+                        let mods = flags.intersects(
+                            CGEventFlags::CGEventFlagCommand
+                                | CGEventFlags::CGEventFlagControl
+                                | CGEventFlags::CGEventFlagAlternate,
+                        );
                         if mods && code != ESC {
                             // Chords (AeroSpace's alt-;, Cmd shortcuts) pass through untouched.
                             return CallbackResult::Keep;
@@ -64,10 +81,20 @@ impl Capture {
                     }
                     CGEventType::KeyUp => {
                         let flags = event.get_flags();
-                        let chord = flags.intersects(CGEventFlags::CGEventFlagCommand | CGEventFlags::CGEventFlagControl | CGEventFlags::CGEventFlagAlternate);
-                        if chord { CallbackResult::Keep } else { CallbackResult::Drop }
+                        let chord = flags.intersects(
+                            CGEventFlags::CGEventFlagCommand
+                                | CGEventFlags::CGEventFlagControl
+                                | CGEventFlags::CGEventFlagAlternate,
+                        );
+                        if chord {
+                            CallbackResult::Keep
+                        } else {
+                            CallbackResult::Drop
+                        }
                     }
-                    CGEventType::LeftMouseDown | CGEventType::RightMouseDown | CGEventType::OtherMouseDown => {
+                    CGEventType::LeftMouseDown
+                    | CGEventType::RightMouseDown
+                    | CGEventType::OtherMouseDown => {
                         send(CaptureEvent::MouseDown);
                         CallbackResult::Keep
                     }
@@ -80,9 +107,16 @@ impl Capture {
             },
         )
         .map_err(|_| PlatformError::NotTrusted)?;
-        let source = tap.mach_port().create_runloop_source(0).map_err(|_| PlatformError::Other("tap run loop source".into()))?;
+        let source = tap
+            .mach_port()
+            .create_runloop_source(0)
+            .map_err(|_| PlatformError::Other("tap run loop source".into()))?;
         CFRunLoop::get_main().add_source(&source, unsafe { kCFRunLoopCommonModes });
-        let capture = Capture { tap, active, handler };
+        let capture = Capture {
+            tap,
+            active,
+            handler,
+        };
         capture.set_enabled(false);
         Ok(capture)
     }

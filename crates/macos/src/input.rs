@@ -1,9 +1,12 @@
 //! Synthesized mouse clicks and scrolls, posted at the HID level like real input.
 use crate::coords::wheel_delta;
-use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField, ScrollEventUnit};
-use objc2_app_kit::NSPasteboard;
+use core_graphics::event::{
+    CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField,
+    ScrollEventUnit,
+};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint;
+use objc2_app_kit::NSPasteboard;
 use vimos_core::{Arrow, Edge, MouseStep, Rect, SelectModifier};
 
 fn source() -> Option<CGEventSource> {
@@ -28,9 +31,17 @@ pub fn move_to(at: CGPoint) {
 pub fn click(at: CGPoint, right: bool) {
     move_to(at);
     let (down, up, button) = if right {
-        (CGEventType::RightMouseDown, CGEventType::RightMouseUp, CGMouseButton::Right)
+        (
+            CGEventType::RightMouseDown,
+            CGEventType::RightMouseUp,
+            CGMouseButton::Right,
+        )
     } else {
-        (CGEventType::LeftMouseDown, CGEventType::LeftMouseUp, CGMouseButton::Left)
+        (
+            CGEventType::LeftMouseDown,
+            CGEventType::LeftMouseUp,
+            CGMouseButton::Left,
+        )
     };
     post_mouse(down, at, button);
     post_mouse(up, at, button);
@@ -39,7 +50,17 @@ pub fn click(at: CGPoint, right: bool) {
 /// Scrolls the view under `at`. Core convention: `dy > 0` scrolls down, `dx > 0` right.
 pub fn scroll_at(at: CGPoint, dx: f64, dy: f64) {
     move_to(at);
-    let Some(e) = source().and_then(|s| CGEvent::new_scroll_event(s, ScrollEventUnit::PIXEL, 2, wheel_delta(dy), wheel_delta(dx), 0).ok()) else {
+    let Some(e) = source().and_then(|s| {
+        CGEvent::new_scroll_event(
+            s,
+            ScrollEventUnit::PIXEL,
+            2,
+            wheel_delta(dy),
+            wheel_delta(dx),
+            0,
+        )
+        .ok()
+    }) else {
         return;
     };
     e.set_location(at);
@@ -68,6 +89,9 @@ pub fn send_arrow(arrow: Arrow) {
     for down in [true, false] {
         if let Some(e) = source().and_then(|s| CGEvent::new_keyboard_event(s, code, down).ok()) {
             e.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, MARKER);
+            // Shift may still be down from the key that triggered this (G is Shift+g);
+            // without clearing it the app sees Shift+arrow and extends the selection.
+            e.set_flags(CGEventFlags::CGEventFlagNull);
             e.post(CGEventTapLocation::HID);
         }
     }
@@ -93,22 +117,33 @@ pub fn mouse(steps: &[MouseStep], modifier: SelectModifier) {
                     // A press with Shift held extends a selection left over from before
                     // (Ghostty, Herdr) instead of starting a new one. A plain click first
                     // clears it; inside vim/tmux it only moves their cursor there.
-                    post_mouse(CGEventType::LeftMouseDown, CGPoint::new(p.x, p.y), CGMouseButton::Left);
-                    post_mouse(CGEventType::LeftMouseUp, CGPoint::new(p.x, p.y), CGMouseButton::Left);
+                    post_mouse(
+                        CGEventType::LeftMouseDown,
+                        CGPoint::new(p.x, p.y),
+                        CGMouseButton::Left,
+                    );
+                    post_mouse(
+                        CGEventType::LeftMouseUp,
+                        CGPoint::new(p.x, p.y),
+                        CGMouseButton::Left,
+                    );
                 }
                 (CGEventType::LeftMouseDown, p)
             }
             MouseStep::Drag(p) => (CGEventType::LeftMouseDragged, p),
             MouseStep::Up(p) => (CGEventType::LeftMouseUp, p),
         };
-        let Some(e) = source().and_then(|s| CGEvent::new_mouse_event(s, kind, CGPoint::new(at.x, at.y), CGMouseButton::Left).ok()) else {
+        let Some(e) = source().and_then(|s| {
+            CGEvent::new_mouse_event(s, kind, CGPoint::new(at.x, at.y), CGMouseButton::Left).ok()
+        }) else {
             continue;
         };
         e.set_flags(flag);
         e.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, MARKER);
         e.post(CGEventTapLocation::HID);
         if let Some(code) = key
-            && let Some(up) = source().and_then(|s| CGEvent::new_keyboard_event(s, code, false).ok())
+            && let Some(up) =
+                source().and_then(|s| CGEvent::new_keyboard_event(s, code, false).ok())
         {
             up.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, MARKER);
             up.post(CGEventTapLocation::HID);

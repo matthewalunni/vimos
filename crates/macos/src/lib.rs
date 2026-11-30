@@ -8,3 +8,4 @@ pub mod ocr;
 pub mod overlay;
 pub mod platform;
 pub mod roles;
+pub mod rows;

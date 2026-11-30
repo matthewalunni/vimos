@@ -5,7 +5,9 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
 pub fn socket_path() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"));
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp"));
     home.join("Library/Caches/vimos/vimos.sock")
 }
 
@@ -39,7 +41,10 @@ pub fn listen_at(path: &Path, on_command: impl Fn(Command) + Send + 'static) -> 
         std::fs::create_dir_all(dir)?;
     }
     if UnixStream::connect(path).is_ok() {
-        return Err(io::Error::new(io::ErrorKind::AddrInUse, "another vimos daemon is already running"));
+        return Err(io::Error::new(
+            io::ErrorKind::AddrInUse,
+            "another vimos daemon is already running",
+        ));
     }
     let _ = std::fs::remove_file(path);
     let listener = UnixListener::bind(path)?;
@@ -86,7 +91,10 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         listen_at(&path, move |c| tx.send(c).unwrap()).unwrap();
         send_to(&path, "scroll").unwrap();
-        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), Command::Scroll);
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            Command::Scroll
+        );
         let _ = std::fs::remove_file(&path);
     }
 

@@ -43,7 +43,10 @@ impl TextGrid {
     /// OCR lines on the same visual row (split by a selection highlight or a wide gap)
     /// merge into one row.
     pub fn new(lines: Vec<OcrLine>) -> TextGrid {
-        let mut rows: Vec<Row> = merge_same_row(lines).into_iter().filter_map(build_row).collect();
+        let mut rows: Vec<Row> = merge_same_row(lines)
+            .into_iter()
+            .filter_map(build_row)
+            .collect();
         rows.sort_by(|a, b| a.frame.y.total_cmp(&b.frame.y));
         TextGrid { rows }
     }
@@ -66,16 +69,35 @@ impl TextGrid {
 
     /// The row's words joined by single spaces.
     pub fn row_text(&self, row: usize) -> String {
-        self.rows.get(row).map_or_else(String::new, |r| r.text.clone())
+        self.rows
+            .get(row)
+            .map_or_else(String::new, |r| r.text.clone())
     }
 
     pub fn row_frame(&self, row: usize) -> Rect {
-        self.rows.get(row).map_or(Rect { x: 0., y: 0., w: 0., h: 0. }, |r| r.frame)
+        self.rows.get(row).map_or(
+            Rect {
+                x: 0.,
+                y: 0.,
+                w: 0.,
+                h: 0.,
+            },
+            |r| r.frame,
+        )
     }
 
     /// The smallest rect around all the text.
     pub fn text_bounds(&self) -> Rect {
-        self.rows.iter().map(|r| r.frame).reduce(union).unwrap_or(Rect { x: 0., y: 0., w: 0., h: 0. })
+        self.rows
+            .iter()
+            .map(|r| r.frame)
+            .reduce(union)
+            .unwrap_or(Rect {
+                x: 0.,
+                y: 0.,
+                w: 0.,
+                h: 0.,
+            })
     }
 
     /// The first cell of every word, in document order.
@@ -90,7 +112,9 @@ impl TextGrid {
     /// The start of each row's best fuzzy match for `query`, in document order.
     pub fn find(&self, query: &str) -> Vec<Pos> {
         (0..self.rows.len())
-            .filter_map(|row| fuzzy_distance(&self.rows[row].text, query).map(|(col, _)| Pos { row, col }))
+            .filter_map(|row| {
+                fuzzy_distance(&self.rows[row].text, query).map(|(col, _)| Pos { row, col })
+            })
             .collect()
     }
 
@@ -100,7 +124,12 @@ impl TextGrid {
     /// ones (rows under a selection highlight often read differently), then the smallest
     /// shift. `None` when no row matches at any shift up to `MAX_SHIFT` rows.
     pub fn offset_from(&self, old: &TextGrid) -> Option<isize> {
-        let norm = |g: &TextGrid| -> Vec<Vec<char>> { g.rows.iter().map(|r| r.text.chars().filter(|c| !c.is_whitespace()).collect()).collect() };
+        let norm = |g: &TextGrid| -> Vec<Vec<char>> {
+            g.rows
+                .iter()
+                .map(|r| r.text.chars().filter(|c| !c.is_whitespace()).collect())
+                .collect()
+        };
         let (a, b) = (norm(old), norm(self));
         let near = |x: &[char], y: &[char]| {
             let allowed = (x.len().max(y.len()) / 4).max(2);
@@ -110,7 +139,9 @@ impl TextGrid {
         for delta in -MAX_SHIFT..=MAX_SHIFT {
             let (mut exact, mut fuzzy) = (0, 0);
             for (i, row) in a.iter().enumerate() {
-                let Some(other) = i.checked_add_signed(delta).and_then(|j| b.get(j)) else { continue };
+                let Some(other) = i.checked_add_signed(delta).and_then(|j| b.get(j)) else {
+                    continue;
+                };
                 if row == other {
                     exact += 1;
                 } else if near(row, other) {
@@ -130,11 +161,17 @@ impl TextGrid {
     }
 
     pub fn left(&self, p: Pos) -> Pos {
-        Pos { row: p.row, col: p.col.saturating_sub(1) }
+        Pos {
+            row: p.row,
+            col: p.col.saturating_sub(1),
+        }
     }
 
     pub fn right(&self, p: Pos) -> Pos {
-        Pos { row: p.row, col: (p.col + 1).min(self.row_len(p.row).saturating_sub(1)) }
+        Pos {
+            row: p.row,
+            col: (p.col + 1).min(self.row_len(p.row).saturating_sub(1)),
+        }
     }
 
     /// `w`: the next word's first cell, on this row or a later one.
@@ -144,7 +181,11 @@ impl TextGrid {
 
     /// `b`: the start of the word under or before `p`, if `p` is past it; else the previous word's.
     pub fn word_prev(&self, p: Pos) -> Pos {
-        self.word_starts().into_iter().rev().find(|&s| s < p).unwrap_or(p)
+        self.word_starts()
+            .into_iter()
+            .rev()
+            .find(|&s| s < p)
+            .unwrap_or(p)
     }
 
     /// `e`: the last cell of this word if `p` is before it, else of the next word.
@@ -152,7 +193,11 @@ impl TextGrid {
         self.rows
             .iter()
             .enumerate()
-            .flat_map(|(row, r)| r.words.iter().map(move |&(_, end)| Pos { row, col: end - 1 }))
+            .flat_map(|(row, r)| {
+                r.words
+                    .iter()
+                    .map(move |&(_, end)| Pos { row, col: end - 1 })
+            })
             .find(|&e| e > p)
             .unwrap_or(p)
     }
@@ -162,20 +207,33 @@ impl TextGrid {
     }
 
     pub fn line_end(&self, p: Pos) -> Pos {
-        Pos { row: p.row, col: self.row_len(p.row).saturating_sub(1) }
+        Pos {
+            row: p.row,
+            col: self.row_len(p.row).saturating_sub(1),
+        }
     }
 
     pub fn up(&self, p: Pos) -> Pos {
-        if p.row == 0 { p } else { self.nearest_in(p, p.row - 1) }
+        if p.row == 0 {
+            p
+        } else {
+            self.nearest_in(p, p.row - 1)
+        }
     }
 
     pub fn down(&self, p: Pos) -> Pos {
-        if p.row + 1 >= self.rows.len() { p } else { self.nearest_in(p, p.row + 1) }
+        if p.row + 1 >= self.rows.len() {
+            p
+        } else {
+            self.nearest_in(p, p.row + 1)
+        }
     }
 
     /// The cell on `row` whose centre x is nearest `p`'s; the earlier one on a tie.
     fn nearest_in(&self, p: Pos, row: usize) -> Pos {
-        let Some(from) = self.cell(p) else { return Pos { row, col: 0 } };
+        let Some(from) = self.cell(p) else {
+            return Pos { row, col: 0 };
+        };
         let x = from.x + from.w / 2.0;
         let mut best = (0, f64::INFINITY);
         for (col, c) in self.rows[row].cells.iter().enumerate() {
@@ -207,7 +265,16 @@ fn allowed_edits(len: usize) -> usize {
 pub fn fuzzy_distance(hay: &str, needle: &str) -> Option<(usize, usize)> {
     let fold = !needle.chars().any(char::is_uppercase);
     let prep = |t: &str| -> Vec<char> {
-        t.chars().filter(|c| !c.is_whitespace()).flat_map(|c| if fold { c.to_lowercase().collect::<Vec<_>>() } else { vec![c] }).collect()
+        t.chars()
+            .filter(|c| !c.is_whitespace())
+            .flat_map(|c| {
+                if fold {
+                    c.to_lowercase().collect::<Vec<_>>()
+                } else {
+                    vec![c]
+                }
+            })
+            .collect()
     };
     let (h, n) = (prep(hay), prep(needle));
     if n.is_empty() {
@@ -222,11 +289,18 @@ pub fn fuzzy_distance(hay: &str, needle: &str) -> Option<(usize, usize)> {
             let sub = (prev[j - 1].0 + usize::from(h[j - 1] != nc), prev[j - 1].1);
             let del = (prev[j].0 + 1, prev[j].1);
             let ins = (cur[j - 1].0 + 1, cur[j - 1].1);
-            cur[j] = [sub, del, ins].into_iter().min_by_key(|&(e, start)| (e, start)).unwrap();
+            cur[j] = [sub, del, ins]
+                .into_iter()
+                .min_by_key(|&(e, start)| (e, start))
+                .unwrap();
         }
         prev = cur;
     }
-    prev.iter().skip(1).map(|&(e, start)| (start, e)).filter(|&(_, e)| e <= k).min_by_key(|&(start, e)| (e, start))
+    prev.iter()
+        .skip(1)
+        .map(|&(e, start)| (start, e))
+        .filter(|&(_, e)| e <= k)
+        .min_by_key(|&(start, e)| (e, start))
 }
 
 fn levenshtein(a: &[char], b: &[char]) -> usize {
@@ -234,7 +308,9 @@ fn levenshtein(a: &[char], b: &[char]) -> usize {
     for (i, ca) in a.iter().enumerate() {
         let mut cur = vec![i + 1; b.len() + 1];
         for (j, cb) in b.iter().enumerate() {
-            cur[j + 1] = (prev[j] + usize::from(ca != cb)).min(prev[j + 1] + 1).min(cur[j] + 1);
+            cur[j + 1] = (prev[j] + usize::from(ca != cb))
+                .min(prev[j + 1] + 1)
+                .min(cur[j] + 1);
         }
         prev = cur;
     }
@@ -243,8 +319,16 @@ fn levenshtein(a: &[char], b: &[char]) -> usize {
 
 /// Groups OCR lines whose vertical centres fall inside one another's height.
 fn merge_same_row(lines: Vec<OcrLine>) -> Vec<OcrLine> {
-    let mut framed: Vec<(Rect, OcrLine)> =
-        lines.into_iter().filter_map(|l| l.words.iter().map(|w| w.frame).reduce(union).map(|f| (f, l))).collect();
+    let mut framed: Vec<(Rect, OcrLine)> = lines
+        .into_iter()
+        .filter_map(|l| {
+            l.words
+                .iter()
+                .map(|w| w.frame)
+                .reduce(union)
+                .map(|f| (f, l))
+        })
+        .collect();
     framed.sort_by(|a, b| (a.0.y + a.0.h / 2.).total_cmp(&(b.0.y + b.0.h / 2.)));
     let mut out: Vec<(Rect, OcrLine)> = Vec::new();
     for (frame, line) in framed {
@@ -262,7 +346,17 @@ fn merge_same_row(lines: Vec<OcrLine>) -> Vec<OcrLine> {
 
 fn build_row(mut line: OcrLine) -> Option<Row> {
     line.words.sort_by(|a, b| a.frame.x.total_cmp(&b.frame.x));
-    let mut row = Row { cells: Vec::new(), words: Vec::new(), text: String::new(), frame: Rect { x: 0., y: 0., w: 0., h: 0. } };
+    let mut row = Row {
+        cells: Vec::new(),
+        words: Vec::new(),
+        text: String::new(),
+        frame: Rect {
+            x: 0.,
+            y: 0.,
+            w: 0.,
+            h: 0.,
+        },
+    };
     let mut texts: Vec<String> = Vec::new();
     let mut frame: Option<Rect> = None;
     for word in &line.words {
@@ -280,7 +374,12 @@ fn build_row(mut line: OcrLine) -> Option<Row> {
                 continue;
             }
             start.get_or_insert(row.cells.len());
-            row.cells.push(Rect { x: word.frame.x + cw * i as f64, y: word.frame.y, w: cw, h: word.frame.h });
+            row.cells.push(Rect {
+                x: word.frame.x + cw * i as f64,
+                y: word.frame.y,
+                w: cw,
+                h: word.frame.h,
+            });
         }
         if let Some(s) = start {
             row.words.push((s, row.cells.len()));
@@ -299,7 +398,12 @@ fn build_row(mut line: OcrLine) -> Option<Row> {
 fn union(a: Rect, b: Rect) -> Rect {
     let x = a.x.min(b.x);
     let y = a.y.min(b.y);
-    Rect { x, y, w: (a.x + a.w).max(b.x + b.w) - x, h: (a.y + a.h).max(b.y + b.h) - y }
+    Rect {
+        x,
+        y,
+        w: (a.x + a.w).max(b.x + b.w) - x,
+        h: (a.y + a.h).max(b.y + b.h) - y,
+    }
 }
 
 #[cfg(test)]
@@ -320,7 +424,15 @@ mod tests {
                 for token in text.split(' ') {
                     if !token.is_empty() {
                         let n = token.chars().count() as f64;
-                        words.push(OcrWord { text: token.into(), frame: Rect { x: col as f64 * CW, y: row as f64 * CH, w: n * CW, h: CH } });
+                        words.push(OcrWord {
+                            text: token.into(),
+                            frame: Rect {
+                                x: col as f64 * CW,
+                                y: row as f64 * CH,
+                                w: n * CW,
+                                h: CH,
+                            },
+                        });
                     }
                     col += token.chars().count() + 1;
                 }
@@ -339,16 +451,42 @@ mod tests {
 
     #[test]
     fn cells_split_words_evenly() {
-        let g = TextGrid::new(vec![OcrLine { words: vec![OcrWord { text: "abc".into(), frame: Rect { x: 100., y: 50., w: 30., h: 12. } }] }]);
+        let g = TextGrid::new(vec![OcrLine {
+            words: vec![OcrWord {
+                text: "abc".into(),
+                frame: Rect {
+                    x: 100.,
+                    y: 50.,
+                    w: 30.,
+                    h: 12.,
+                },
+            }],
+        }]);
         assert_eq!(g.row_len(0), 3);
-        assert_eq!(g.cell(pos(0, 1)), Some(Rect { x: 110., y: 50., w: 10., h: 12. }));
+        assert_eq!(
+            g.cell(pos(0, 1)),
+            Some(Rect {
+                x: 110.,
+                y: 50.,
+                w: 10.,
+                h: 12.
+            })
+        );
         assert_eq!(g.cell(pos(0, 3)), None);
     }
 
     #[test]
     fn rows_sort_by_y_words_by_x() {
         let mut lines = mono(&[("second", 1), ("first", 0)]);
-        lines[1].words.push(OcrWord { text: "a".into(), frame: Rect { x: -20., y: 0., w: 8., h: CH } });
+        lines[1].words.push(OcrWord {
+            text: "a".into(),
+            frame: Rect {
+                x: -20.,
+                y: 0.,
+                w: 8.,
+                h: CH,
+            },
+        });
         let g = TextGrid::new(lines);
         assert_eq!(g.rows(), 2);
         assert_eq!(g.row_text(0), "a first");
@@ -412,14 +550,43 @@ mod tests {
     fn row_text_joins_words() {
         let g = grid();
         assert_eq!(g.row_text(2), "k lm nop");
-        assert_eq!(g.row_frame(1), Rect { x: 0., y: CH, w: 5. * CW, h: CH });
-        assert_eq!(g.text_bounds(), Rect { x: 0., y: 0., w: 8. * CW, h: 3. * CH });
-        assert_eq!(g.word_starts(), vec![pos(0, 0), pos(0, 2), pos(1, 0), pos(2, 0), pos(2, 1), pos(2, 3)]);
+        assert_eq!(
+            g.row_frame(1),
+            Rect {
+                x: 0.,
+                y: CH,
+                w: 5. * CW,
+                h: CH
+            }
+        );
+        assert_eq!(
+            g.text_bounds(),
+            Rect {
+                x: 0.,
+                y: 0.,
+                w: 8. * CW,
+                h: 3. * CH
+            }
+        );
+        assert_eq!(
+            g.word_starts(),
+            vec![
+                pos(0, 0),
+                pos(0, 2),
+                pos(1, 0),
+                pos(2, 0),
+                pos(2, 1),
+                pos(2, 3)
+            ]
+        );
     }
 
     #[test]
     fn fuzzy_ignores_ocr_spaces() {
-        assert_eq!(fuzzy_distance("in (Storage. getCookies /", "Storage.getCookies"), Some((3, 0)));
+        assert_eq!(
+            fuzzy_distance("in (Storage. getCookies /", "Storage.getCookies"),
+            Some((3, 0))
+        );
     }
 
     #[test]
@@ -443,29 +610,50 @@ mod tests {
 
     #[test]
     fn find_returns_document_order() {
-        let g = TextGrid::new(mono(&[("see error", 0), ("nothing", 1), ("error again", 2)]));
+        let g = TextGrid::new(mono(&[
+            ("see error", 0),
+            ("nothing", 1),
+            ("error again", 2),
+        ]));
         assert_eq!(g.find("error"), vec![pos(0, 3), pos(2, 0)]);
     }
-
-
 
     #[test]
     fn lines_on_the_same_row_merge() {
         // OCR splits a row where a selection highlight starts, or at a wide gap.
         let mut lines = mono(&[("error: could not", 0), ("next row", 1)]);
-        lines.push(OcrLine { words: vec![OcrWord { text: "find".into(), frame: Rect { x: 17. * CW, y: 1.5, w: 4. * CW, h: CH - 2. } }] });
+        lines.push(OcrLine {
+            words: vec![OcrWord {
+                text: "find".into(),
+                frame: Rect {
+                    x: 17. * CW,
+                    y: 1.5,
+                    w: 4. * CW,
+                    h: CH - 2.,
+                },
+            }],
+        });
         let g = TextGrid::new(lines);
         assert_eq!(g.rows(), 2);
         assert_eq!(g.row_text(0), "error: could not find");
         assert_eq!(g.row_text(1), "next row");
     }
 
-
     #[test]
     fn offset_is_zero_when_only_highlighted_rows_changed() {
-        let old = TextGrid::new(mono(&[("one row", 0), ("two row", 1), ("three row", 2), ("four row", 3)]));
+        let old = TextGrid::new(mono(&[
+            ("one row", 0),
+            ("two row", 1),
+            ("three row", 2),
+            ("four row", 3),
+        ]));
         // Rows 1 and 2 are highlighted and read as garbage; rows 0 and 3 didn't move.
-        let new = TextGrid::new(mono(&[("one row", 0), ("Mvo r0w", 1), ("thrce rcw", 2), ("four row", 3)]));
+        let new = TextGrid::new(mono(&[
+            ("one row", 0),
+            ("Mvo r0w", 1),
+            ("thrce rcw", 2),
+            ("four row", 3),
+        ]));
         assert_eq!(new.offset_from(&old), Some(0));
     }
 
@@ -481,15 +669,29 @@ mod tests {
     #[test]
     fn offset_none_when_nothing_matches() {
         let old = TextGrid::new(mono(&[("alpha", 0), ("beta", 1)]));
-        assert_eq!(TextGrid::new(mono(&[("zzz qqq", 0)])).offset_from(&old), None);
+        assert_eq!(
+            TextGrid::new(mono(&[("zzz qqq", 0)])).offset_from(&old),
+            None
+        );
         assert_eq!(TextGrid::default().offset_from(&old), None);
     }
 
     #[test]
     fn offset_prefers_exact_matches_over_near_ones() {
         // Log lines differ by one character, so every shift matches fuzzily.
-        let rows = |from: usize| (from..from + 6).map(|i| format!("line {i}")).collect::<Vec<_>>();
-        let grid = |r: &[String]| TextGrid::new(mono(&r.iter().enumerate().map(|(i, t)| (t.as_str(), i)).collect::<Vec<_>>()));
+        let rows = |from: usize| {
+            (from..from + 6)
+                .map(|i| format!("line {i}"))
+                .collect::<Vec<_>>()
+        };
+        let grid = |r: &[String]| {
+            TextGrid::new(mono(
+                &r.iter()
+                    .enumerate()
+                    .map(|(i, t)| (t.as_str(), i))
+                    .collect::<Vec<_>>(),
+            ))
+        };
         assert_eq!(grid(&rows(2)).offset_from(&grid(&rows(1))), Some(-1));
         assert_eq!(grid(&rows(4)).offset_from(&grid(&rows(1))), Some(-3));
     }

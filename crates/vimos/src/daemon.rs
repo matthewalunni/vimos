@@ -7,8 +7,9 @@ use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace, NSWorkspaceApplicationKey,
-    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidLaunchApplicationNotification,
+    NSApplication, NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace,
+    NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
+    NSWorkspaceDidLaunchApplicationNotification,
 };
 use objc2_foundation::{NSNotification, NSOperationQueue};
 use std::cell::RefCell;
@@ -41,7 +42,8 @@ fn run_on_controller(f: Job) {
             f(c);
             if let Some(g) = c.hint_idle_generation() {
                 let when = DispatchTime::try_from(HINT_IDLE_TIMEOUT).unwrap_or(DispatchTime::NOW);
-                let _ = DispatchQueue::main().after(when, move || with_controller(move |c| c.on_idle(g)));
+                let _ = DispatchQueue::main()
+                    .after(when, move || with_controller(move |c| c.on_idle(g)));
             }
             if let Some(req) = c.take_text_request() {
                 // Capture and OCR take a few hundred ms: never on the main thread, where
@@ -49,7 +51,9 @@ fn run_on_controller(f: Job) {
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_millis(req.delay_ms));
                     let result = vimos_macos::ocr::read_text(req.area, req.window);
-                    DispatchQueue::main().exec_async(move || with_controller(move |c| c.on_text(req.generation, result)));
+                    DispatchQueue::main().exec_async(move || {
+                        with_controller(move |c| c.on_text(req.generation, result))
+                    });
                 });
             }
         }
@@ -97,17 +101,27 @@ fn wait_for_accessibility() {
     if vimos_macos::ax::prompt_for_trust() {
         return;
     }
-    eprintln!("vimos: waiting for Accessibility permission (System Settings → Privacy & Security → Accessibility → Vimos)");
-    let Ok(exe) = std::env::current_exe() else { return };
+    eprintln!(
+        "vimos: waiting for Accessibility permission (System Settings → Privacy & Security → Accessibility → Vimos)"
+    );
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
     let mut waited = 0u32;
     loop {
         std::thread::sleep(Duration::from_secs(if waited < 30 { 2 } else { 15 }));
         waited += 1;
-        let granted = std::process::Command::new(&exe).arg("trusted").status().is_ok_and(|s| s.success());
+        let granted = std::process::Command::new(&exe)
+            .arg("trusted")
+            .status()
+            .is_ok_and(|s| s.success());
         if granted {
             eprintln!("vimos: Accessibility permission granted, restarting");
             use std::os::unix::process::CommandExt;
-            let err = std::process::Command::new(&exe).arg("daemon").env(REEXECED, "1").exec();
+            let err = std::process::Command::new(&exe)
+                .arg("daemon")
+                .env(REEXECED, "1")
+                .exec();
             eprintln!("vimos: restart failed: {err}");
             std::process::exit(1);
         }
@@ -126,17 +140,26 @@ pub fn run() -> Result<(), String> {
     })?;
     platform.prime_running();
 
-    let sink = Arc::new(|e: CaptureEvent| DispatchQueue::main().exec_async(move || with_controller(move |c| c.on_event(e))));
+    let sink = Arc::new(|e: CaptureEvent| {
+        DispatchQueue::main().exec_async(move || with_controller(move |c| c.on_event(e)))
+    });
     CONTROLLER.with(|cell| *cell.borrow_mut() = Some(Controller::new(platform, config, sink)));
 
-    match ipc::listen(|command| DispatchQueue::main().exec_async(move || with_controller(move |c| handle(c, command)))) {
+    match ipc::listen(|command| {
+        DispatchQueue::main().exec_async(move || with_controller(move |c| handle(c, command)))
+    }) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
             // Exit cleanly so launchd (KeepAlive on failure only) doesn't keep retrying.
             eprintln!("vimos: another daemon is already running; exiting");
             std::process::exit(0);
         }
-        Err(e) => return Err(format!("can't listen on {}: {e}", ipc::socket_path().display())),
+        Err(e) => {
+            return Err(format!(
+                "can't listen on {}: {e}",
+                ipc::socket_path().display()
+            ));
+        }
     }
 
     let center = NSWorkspace::sharedWorkspace().notificationCenter();
@@ -150,7 +173,9 @@ pub fn run() -> Result<(), String> {
         });
     });
     let on_launch = RcBlock::new(|n: NonNull<NSNotification>| {
-        let Some(pid) = pid_of(unsafe { n.as_ref() }) else { return };
+        let Some(pid) = pid_of(unsafe { n.as_ref() }) else {
+            return;
+        };
         let when = DispatchTime::try_from(Duration::from_secs(1)).unwrap_or(DispatchTime::NOW);
         // Priming can block for up to a second; never do it while keys are being captured.
         let _ = DispatchQueue::main().after(when, move || {
@@ -163,12 +188,25 @@ pub fn run() -> Result<(), String> {
     });
     let tokens = unsafe {
         [
-            center.addObserverForName_object_queue_usingBlock(Some(NSWorkspaceDidActivateApplicationNotification), None, Some(&main_queue), &on_activate),
-            center.addObserverForName_object_queue_usingBlock(Some(NSWorkspaceDidLaunchApplicationNotification), None, Some(&main_queue), &on_launch),
+            center.addObserverForName_object_queue_usingBlock(
+                Some(NSWorkspaceDidActivateApplicationNotification),
+                None,
+                Some(&main_queue),
+                &on_activate,
+            ),
+            center.addObserverForName_object_queue_usingBlock(
+                Some(NSWorkspaceDidLaunchApplicationNotification),
+                None,
+                Some(&main_queue),
+                &on_launch,
+            ),
         ]
     };
 
-    eprintln!("vimos: daemon running, listening on {}", ipc::socket_path().display());
+    eprintln!(
+        "vimos: daemon running, listening on {}",
+        ipc::socket_path().display()
+    );
     app.run();
     drop(tokens);
     Ok(())

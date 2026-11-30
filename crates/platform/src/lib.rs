@@ -1,7 +1,10 @@
 //! The interface each OS backend (macOS now; Hyprland and Windows later) implements.
 //! The core never sees platform handles: elements and scroll areas carry opaque ids
 //! that the backend resolves.
-use vimos_core::{Action, Arrow, Edge, Element, Key, MouseStep, Prefer, Rect, ScrollArea, ScrollAreaId, SearchItem, SelectModifier};
+use vimos_core::{
+    Action, Arrow, Edge, Element, Key, MouseStep, Prefer, Rect, ScrollArea, SearchItem,
+    SelectModifier,
+};
 
 pub type Result<T> = std::result::Result<T, PlatformError>;
 
@@ -21,7 +24,10 @@ impl std::fmt::Display for PlatformError {
         match self {
             PlatformError::NotTrusted => write!(f, "vimos doesn't have accessibility permission"),
             PlatformError::NoScreenRecording => {
-                write!(f, "vimos needs Screen Recording permission (System Settings → Privacy & Security)")
+                write!(
+                    f,
+                    "vimos needs Screen Recording permission (System Settings → Privacy & Security)"
+                )
             }
             PlatformError::NoFocusedWindow => write!(f, "no focused window"),
             PlatformError::Timeout => write!(f, "the app didn't answer in time"),
@@ -81,7 +87,9 @@ pub trait Platform {
     fn focused_window(&self) -> Result<WindowInfo>;
     fn actionable_elements(&self, w: &WindowInfo) -> Result<Vec<Element>>;
     fn scroll_areas(&self, w: &WindowInfo) -> Result<Vec<ScrollArea>>;
-    fn focused_scroll_area(&self, w: &WindowInfo) -> Option<ScrollAreaId>;
+    /// Frame of the focused element of the app whose window `focused_window` last
+    /// returned. It may be in another window or a sheet.
+    fn focused_frame(&self) -> Option<Rect>;
     /// `Activate` with `Prefer::Press` tries the accessibility press and falls back to a
     /// click; with `Prefer::Click` it always clicks the element's center.
     fn perform(&self, w: &WindowInfo, e: &Element, action: Action, prefer: Prefer) -> Result<()>;

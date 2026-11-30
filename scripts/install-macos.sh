@@ -15,9 +15,10 @@ cargo build --release -p vimos
 
 STAGE=target/Vimos.app
 rm -rf "$STAGE"
-mkdir -p "$STAGE/Contents/MacOS"
+mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
 cp packaging/Info.plist "$STAGE/Contents/Info.plist"
 cp target/release/vimos "$STAGE/Contents/MacOS/vimos"
+cp packaging/AppIcon.icns "$STAGE/Contents/Resources/AppIcon.icns"
 # A stable signing identity keeps the Accessibility permission across rebuilds.
 codesign --force --options runtime --sign "$IDENTITY" "$STAGE"
 

@@ -26,8 +26,20 @@ pub fn role_from_ax(role: &str, pressable: bool) -> Option<Role> {
 /// rows are pressable `AXStaticText`.
 pub fn needs_press_lookup(ax_role: &str, in_row: bool) -> bool {
     const NEVER: &[&str] = &[
-        "AXWindow", "AXToolbar", "AXScrollBar", "AXValueIndicator", "AXSplitter", "AXSplitGroup",
-        "AXColumn", "AXList", "AXOutline", "AXTable", "AXScrollArea", "AXRadioGroup", "AXUnknown", "AXLayoutArea",
+        "AXWindow",
+        "AXToolbar",
+        "AXScrollBar",
+        "AXValueIndicator",
+        "AXSplitter",
+        "AXSplitGroup",
+        "AXColumn",
+        "AXList",
+        "AXOutline",
+        "AXTable",
+        "AXScrollArea",
+        "AXRadioGroup",
+        "AXUnknown",
+        "AXLayoutArea",
     ];
     !in_row && role_from_ax(ax_role, false).is_none() && !NEVER.contains(&ax_role)
 }
@@ -36,9 +48,19 @@ pub fn needs_press_lookup(ax_role: &str, in_row: bool) -> bool {
 /// labels and icons, never separate targets.
 pub fn walk_children(ax_role: &str) -> bool {
     const LEAVES: &[&str] = &[
-        "AXButton", "AXPopUpButton", "AXMenuButton", "AXDisclosureTriangle", "AXCheckBox", "AXTextField",
-        "AXSearchField", "AXComboBox", "AXStaticText", "AXImage", "AXScrollBar",
-        "AXLink", "AXMenuItem",
+        "AXButton",
+        "AXPopUpButton",
+        "AXMenuButton",
+        "AXDisclosureTriangle",
+        "AXCheckBox",
+        "AXTextField",
+        "AXSearchField",
+        "AXComboBox",
+        "AXStaticText",
+        "AXImage",
+        "AXScrollBar",
+        "AXLink",
+        "AXMenuItem",
     ];
     !LEAVES.contains(&ax_role)
 }
@@ -47,7 +69,10 @@ pub fn walk_children(ax_role: &str) -> bool {
 /// pressable groups (SwiftUI lists like Messages' conversations) often ignore it, so
 /// those get a synthesized click instead.
 pub fn press_first(role: Role) -> bool {
-    matches!(role, Role::Button | Role::Link | Role::CheckBox | Role::RadioButton | Role::Tab | Role::MenuItem)
+    matches!(
+        role,
+        Role::Button | Role::Link | Role::CheckBox | Role::RadioButton | Role::Tab | Role::MenuItem
+    )
 }
 
 #[cfg(test)]
@@ -93,7 +118,10 @@ mod tests {
     #[test]
     fn images_and_containers_skip_press_lookup() {
         assert!(!needs_press_lookup("AXOutline", false));
-        assert!(!needs_press_lookup("AXButton", false), "known roles never need a lookup");
+        assert!(
+            !needs_press_lookup("AXButton", false),
+            "known roles never need a lookup"
+        );
     }
 
     #[test]
