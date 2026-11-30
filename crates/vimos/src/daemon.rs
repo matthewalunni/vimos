@@ -15,6 +15,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSNotification, NSOperationQueue};
 use std::cell::{Cell, RefCell};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::sync::Arc;
@@ -165,9 +166,11 @@ pub fn permissions() -> (Permission, Permission) {
     )
 }
 
-/// Set on the re-exec after a grant, so a fresh process that still isn't trusted doesn't
-/// restart itself in a loop.
+/// How many times this daemon has re-exec'd itself for a grant, so a fresh process that
+/// still isn't trusted doesn't restart itself in a loop.
 const REEXECED: &str = "VIMOS_REEXECED";
+/// Re-execs allowed before falling back to building the controller in-process.
+const MAX_RESTARTS: u32 = 3;
 /// Set on the re-exec after a grant when the Settings window was open, to reopen it.
 const OPEN_SETTINGS: &str = "VIMOS_OPEN_SETTINGS";
 
@@ -186,9 +189,38 @@ fn settings_window_open() -> bool {
 }
 
 /// Delay before trust poll number `attempt` (0-based): every 2 s for the first minute,
-/// then every 15 s.
-fn poll_interval(attempt: u32) -> Duration {
-    Duration::from_secs(if attempt < 30 { 2 } else { 15 })
+/// then every 15 s; always 15 s once re-exec'ing is off the table (`in_process`).
+fn poll_interval(attempt: u32, in_process: bool) -> Duration {
+    Duration::from_secs(if attempt < 30 && !in_process { 2 } else { 15 })
+}
+
+/// The restart count from `VIMOS_REEXECED`: 0 when unset; a value that isn't a number
+/// counts as the cap, so a mangled variable can't cause a restart loop.
+fn parse_restarts(value: Option<&OsStr>) -> u32 {
+    match value {
+        None => 0,
+        Some(v) => v
+            .to_str()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(MAX_RESTARTS),
+    }
+}
+
+/// What to do once Accessibility looks granted.
+#[derive(Debug, PartialEq, Eq)]
+enum OnTrusted {
+    /// Re-exec, so the fresh process sees the grant macOS cached as "no" here.
+    Restart,
+    /// Re-exec'd too often (or can't): try building the controller in this process.
+    StartInProcess,
+}
+
+fn on_trusted(restarts: u32, can_exec: bool) -> OnTrusted {
+    if can_exec && restarts < MAX_RESTARTS {
+        OnTrusted::Restart
+    } else {
+        OnTrusted::StartInProcess
+    }
 }
 
 /// What a command does before the controller exists (no Accessibility permission yet).
@@ -245,35 +277,71 @@ fn start_controller(mtm: MainThreadMarker, config: Config) -> Result<(), String>
     Ok(())
 }
 
+/// Where the trust poll stands.
+struct Poll {
+    /// This executable, to ask a fresh `vimos trusted` child and to re-exec; `None` when it
+    /// can't be found, in which case every poll tries the controller in-process.
+    exe: Option<PathBuf>,
+    restarts: u32,
+    attempt: u32,
+    /// An in-process attempt already failed and said so: don't repeat it every poll.
+    logged_failure: bool,
+}
+
 /// Without Accessibility permission the controller can't be built. Since macOS caches the
-/// answer inside a running process, a grant is never seen here: instead a fresh
+/// answer inside a running process, a grant is usually not seen here: instead a fresh
 /// `vimos trusted` child is asked on a timer (off the main thread), and once it says yes
-/// this process replaces itself with a fresh copy of the daemon.
-fn poll_for_trust(exe: PathBuf, attempt: u32) {
-    let when = DispatchTime::try_from(poll_interval(attempt)).unwrap_or(DispatchTime::NOW);
+/// this process replaces itself with a fresh copy of the daemon. After `MAX_RESTARTS`
+/// re-execs it builds the controller in-process instead, polling until that works.
+fn poll_for_trust(poll: Poll) {
+    let in_process = on_trusted(poll.restarts, poll.exe.is_some()) == OnTrusted::StartInProcess;
+    let delay = poll_interval(poll.attempt, in_process);
+    let when = DispatchTime::try_from(delay).unwrap_or(DispatchTime::NOW);
     let _ = DispatchQueue::main().after(when, move || {
         std::thread::spawn(move || {
-            let granted = std::process::Command::new(&exe)
-                .arg("trusted")
-                .status()
-                .is_ok_and(|s| s.success());
-            DispatchQueue::main().exec_async(move || {
-                if granted {
-                    restart(&exe);
-                } else {
-                    poll_for_trust(exe, attempt + 1);
-                }
+            let granted = poll.exe.as_ref().is_none_or(|exe| {
+                std::process::Command::new(exe)
+                    .arg("trusted")
+                    .status()
+                    .is_ok_and(|s| s.success())
             });
+            DispatchQueue::main().exec_async(move || on_poll(poll, granted));
         });
     });
 }
 
+/// A poll's answer, back on the main thread.
+fn on_poll(mut poll: Poll, granted: bool) {
+    poll.attempt += 1;
+    if !granted {
+        return poll_for_trust(poll);
+    }
+    match (on_trusted(poll.restarts, poll.exe.is_some()), &poll.exe) {
+        (OnTrusted::Restart, Some(exe)) => restart(exe, poll.restarts + 1),
+        _ => {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            match start_controller(mtm, load_config()) {
+                Ok(()) => eprintln!("vimos: Accessibility permission granted"),
+                Err(e) => {
+                    if !poll.logged_failure {
+                        eprintln!("vimos: {e}");
+                        poll.logged_failure = true;
+                    }
+                    poll_for_trust(poll);
+                }
+            }
+        }
+    }
+}
+
 /// Replaces this process with a fresh daemon (main thread), reopening Settings if open.
-fn restart(exe: &Path) -> ! {
+fn restart(exe: &Path, restarts: u32) -> ! {
     eprintln!("vimos: Accessibility permission granted, restarting");
     use std::os::unix::process::CommandExt;
     let mut cmd = std::process::Command::new(exe);
-    cmd.arg("daemon").env(REEXECED, "1");
+    cmd.arg("daemon").env(REEXECED, restarts.to_string());
     if settings_window_open() {
         cmd.env(OPEN_SETTINGS, "general");
     }
@@ -313,22 +381,24 @@ pub fn run() -> Result<(), String> {
 
     if vimos_macos::ax::is_trusted() {
         start_controller(mtm, config)?;
-    } else if std::env::var_os(REEXECED).is_some() {
-        // Already restarted once for a grant and this process still disagrees: don't
-        // loop. Stay up without a controller until vimos is restarted.
-        eprintln!(
-            "vimos: still no Accessibility permission after restarting; restart vimos once it is granted"
-        );
     } else {
-        // Asks macOS to show its prompt; the answer is cached, so poll from a child.
-        vimos_macos::ax::prompt_for_trust();
+        let restarts = parse_restarts(std::env::var_os(REEXECED).as_deref());
+        if restarts == 0 {
+            // Asks macOS to show its prompt; the answer is cached, so poll from a child.
+            vimos_macos::ax::prompt_for_trust();
+        }
         eprintln!(
             "vimos: waiting for Accessibility permission (System Settings → Privacy & Security → Accessibility → Vimos)"
         );
-        match std::env::current_exe() {
-            Ok(exe) => poll_for_trust(exe, 0),
-            Err(e) => eprintln!("vimos: can't find own executable to restart after a grant: {e}"),
-        }
+        let exe = std::env::current_exe()
+            .inspect_err(|e| eprintln!("vimos: can't find own executable to restart: {e}"))
+            .ok();
+        poll_for_trust(Poll {
+            exe,
+            restarts,
+            attempt: 0,
+            logged_failure: false,
+        });
     }
 
     let center = NSWorkspace::sharedWorkspace().notificationCenter();
@@ -387,10 +457,39 @@ mod tests {
 
     #[test]
     fn polls_every_2s_for_a_minute_then_every_15s() {
-        assert_eq!(poll_interval(0), Duration::from_secs(2));
-        assert_eq!(poll_interval(29), Duration::from_secs(2));
-        assert_eq!(poll_interval(30), Duration::from_secs(15));
-        assert_eq!(poll_interval(500), Duration::from_secs(15));
+        assert_eq!(poll_interval(0, false), Duration::from_secs(2));
+        assert_eq!(poll_interval(29, false), Duration::from_secs(2));
+        assert_eq!(poll_interval(30, false), Duration::from_secs(15));
+        assert_eq!(poll_interval(500, false), Duration::from_secs(15));
+    }
+
+    #[test]
+    fn in_process_polls_every_15s() {
+        assert_eq!(poll_interval(0, true), Duration::from_secs(15));
+        assert_eq!(poll_interval(30, true), Duration::from_secs(15));
+    }
+
+    #[test]
+    fn restart_count_parses_missing_numbers_and_garbage() {
+        assert_eq!(parse_restarts(None), 0);
+        assert_eq!(parse_restarts(Some(OsStr::new("1"))), 1);
+        assert_eq!(parse_restarts(Some(OsStr::new("2"))), 2);
+        assert_eq!(parse_restarts(Some(OsStr::new("junk"))), MAX_RESTARTS);
+        assert_eq!(parse_restarts(Some(OsStr::new(""))), MAX_RESTARTS);
+        assert_eq!(parse_restarts(Some(OsStr::new("-1"))), MAX_RESTARTS);
+    }
+
+    #[test]
+    fn trusted_answer_restarts_below_cap_then_starts_in_process() {
+        assert_eq!(on_trusted(0, true), OnTrusted::Restart);
+        assert_eq!(on_trusted(MAX_RESTARTS - 1, true), OnTrusted::Restart);
+        assert_eq!(on_trusted(MAX_RESTARTS, true), OnTrusted::StartInProcess);
+        assert_eq!(
+            on_trusted(MAX_RESTARTS + 5, true),
+            OnTrusted::StartInProcess
+        );
+        // Without our own executable there's nothing to re-exec.
+        assert_eq!(on_trusted(0, false), OnTrusted::StartInProcess);
     }
 
     #[test]
