@@ -181,9 +181,15 @@ impl SettingsWindow {
         inner
             .sidebar
             .selectRowIndexes_byExtendingSelection(&row, false);
+        // vimos is an accessory app run by launchd, so the cooperative `activate()` is
+        // refused while another app is frontmost and the window opens behind it. The
+        // forceful activation still works for this (Settings is always a direct user
+        // request), and `orderFrontRegardless` puts the window in front even if not.
+        let app = NSApplication::sharedApplication(MainThreadMarker::from(&*inner.window));
+        #[allow(deprecated)]
+        app.activateIgnoringOtherApps(true);
         inner.window.makeKeyAndOrderFront(None);
-        // vimos is an accessory app: without this the window opens behind the front app.
-        NSApplication::sharedApplication(MainThreadMarker::from(&*inner.window)).activate();
+        inner.window.orderFrontRegardless();
         start_refreshing(inner);
     }
 
