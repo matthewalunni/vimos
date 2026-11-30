@@ -21,7 +21,7 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
-use vimos_core::{Config, ConfigDoc, HINT_IDLE_TIMEOUT, Hotkeys, PageId};
+use vimos_core::{Config, ConfigDoc, Edit, HINT_IDLE_TIMEOUT, Hotkeys, PageId};
 use vimos_macos::hotkeys::{HotkeyRegistry, hotkey_list, status_lines};
 use vimos_macos::platform::MacPlatform;
 use vimos_macos::settings::{SettingsHost, SettingsWindow};
@@ -116,14 +116,12 @@ fn last_settings_page() -> PageId {
 struct DaemonHost;
 
 impl SettingsHost for DaemonHost {
-    fn config_text(&self) -> String {
-        read_config_text(&config_path()).unwrap_or_else(|e| {
-            eprintln!("vimos: {e}");
-            String::new()
-        })
+    fn config_text(&self) -> Result<String, String> {
+        read_config_text(&config_path())
     }
 
-    fn save(&self, text: String) -> Result<(), String> {
+    fn apply(&self, edit: Edit) -> Result<(), String> {
+        let text = edit.apply_to(&read_config_text(&config_path())?)?;
         save_config(&text)
     }
 
@@ -164,7 +162,10 @@ fn read_config_text(path: &Path) -> Result<String, String> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(e) => Err(format!("can't read {}: {e}", path.display())),
+        Err(e) => Err(format!(
+            "can't read {}: {e}",
+            path.file_name().unwrap_or(path.as_os_str()).display()
+        )),
     }
 }
 

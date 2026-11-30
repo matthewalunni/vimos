@@ -2,6 +2,8 @@
 //! Grid) beside a scrolling page. It knows nothing about the daemon and reaches it only
 //! through `SettingsHost`.
 mod general;
+mod pages;
+mod recorder;
 
 use block2::RcBlock;
 use general::GeneralPage;
@@ -9,29 +11,32 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSApplication, NSColor, NSControlTextEditingDelegate, NSFont, NSImage, NSImageView,
-    NSLayoutConstraint, NSResponder, NSScrollView, NSSplitViewController, NSSplitViewItem,
-    NSStackView, NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource,
-    NSTableViewDelegate, NSTableViewStyle, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
-    NSViewController, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility,
+    NSApplication, NSControlTextEditingDelegate, NSEvent, NSFont, NSImage, NSImageView,
+    NSLayoutConstraint, NSMenu, NSMenuItem, NSResponder, NSScrollView, NSSplitViewController,
+    NSSplitViewItem, NSStackView, NSTableCellView, NSTableColumn, NSTableView,
+    NSTableViewDataSource, NSTableViewDelegate, NSTableViewStyle, NSTextField,
+    NSUserInterfaceLayoutOrientation, NSView, NSViewController, NSWindow,
+    NSWindowDidResignKeyNotification, NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_core_foundation::{CGFloat, CGSize};
 use objc2_foundation::{
-    NSEdgeInsets, NSIndexSet, NSInteger, NSNotification, NSObject, NSObjectProtocol, NSPoint,
-    NSString, NSTimer,
+    NSEdgeInsets, NSIndexSet, NSInteger, NSNotification, NSNotificationCenter, NSObject,
+    NSObjectProtocol, NSPoint, NSString, NSTimer,
 };
+use pages::ModePage;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
-use vimos_core::PageId;
+use vimos_core::{Edit, PageId};
 
 /// What the Settings window needs from the daemon.
 pub trait SettingsHost {
-    /// The current text of `config.toml` ("" when there is none).
-    fn config_text(&self) -> String;
-    /// Writes `text` as `config.toml` and applies it, or says why it didn't.
-    fn save(&self, text: String) -> Result<(), String>;
+    /// The current text of `config.toml` ("" when there is none), or why it can't be read.
+    fn config_text(&self) -> Result<String, String>;
+    /// Makes `edit` to `config.toml` as it is now, saves and applies it, or says why it
+    /// didn't.
+    fn apply(&self, edit: Edit) -> Result<(), String>;
     /// (Accessibility, Screen Recording) granted.
     fn permissions(&self) -> (bool, bool);
     fn suspend_hotkeys(&self);
@@ -51,12 +56,14 @@ struct Inner {
     /// The scroll view on the right; its document view is the current page.
     page_scroll: Retained<NSScrollView>,
     general: GeneralPage,
-    /// Hint, Scroll, Visual, Grid: placeholders until their pages exist.
-    placeholders: Vec<Retained<NSStackView>>,
+    /// Hint, Scroll, Visual, Grid, in sidebar order.
+    modes: Vec<ModePage>,
     page: Cell<PageId>,
     timer: RefCell<Option<Retained<NSTimer>>>,
     // Table views hold their delegate and data source weakly: keep it alive here.
     _sidebar_target: Retained<SidebarTarget>,
+    /// Cancels a recording when the window stops being key.
+    _resign_observer: Retained<objc2::runtime::ProtocolObject<dyn NSObjectProtocol>>,
 }
 
 /// The Settings window. Create once and keep: closing only hides it.
@@ -129,19 +136,32 @@ impl SettingsWindow {
             unsafe { window.setReleasedWhenClosed(false) };
             window.center();
 
-            let placeholders = PageId::ALL[1..]
+            let modes = PageId::ALL[1..]
                 .iter()
-                .map(|&p| placeholder_page(mtm, p))
+                .map(|&p| ModePage::new(mtm, p, host.clone()))
                 .collect();
+            let block = RcBlock::new(|_: NonNull<NSNotification>| recorder::cancel_active());
+            // SAFETY: the block only runs on the main thread: the window posts this
+            // notification there, and a nil queue delivers it on the posting thread.
+            let resign_observer = unsafe {
+                NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                    Some(NSWindowDidResignKeyNotification),
+                    Some(&window),
+                    None,
+                    &block,
+                )
+            };
+            install_main_menu(mtm);
             Inner {
                 window,
                 sidebar,
                 page_scroll,
                 general: GeneralPage::new(mtm, host, config_path),
-                placeholders,
+                modes,
                 page: Cell::new(PageId::General),
                 timer: RefCell::new(None),
                 _sidebar_target: target,
+                _resign_observer: resign_observer,
             }
         });
         inner.show(PageId::General);
@@ -152,6 +172,9 @@ impl SettingsWindow {
     pub fn open(&self, page: PageId) {
         let inner = &self.inner;
         inner.general.refresh();
+        for mode in &inner.modes {
+            mode.refresh();
+        }
         inner.show(page);
         // Showing the page first: selecting the row calls back into `show`.
         let row = NSIndexSet::indexSetWithIndex(page.index());
@@ -183,8 +206,11 @@ impl Inner {
     fn show(&self, page: PageId) {
         let view: &NSView = match page {
             PageId::General => self.general.view(),
-            other => &self.placeholders[other.index() - 1],
+            other => self.modes[other.index() - 1].view(),
         };
+        if page != self.page.get() {
+            recorder::cancel_active();
+        }
         self.page.set(page);
         let host = self.page_host();
         if host.subviews().iter().any(|s| std::ptr::eq(&*s, view)) {
@@ -204,7 +230,12 @@ impl Inner {
             view.trailingAnchor()
                 .constraintEqualToAnchor(&host.trailingAnchor()),
         ]);
-        host.scrollPoint(NSPoint::new(0.0, 0.0));
+        // To the top, which sits below the titlebar's inset: a page taller than the
+        // window otherwise opens with its title under the titlebar.
+        host.layoutSubtreeIfNeeded();
+        let clip = self.page_scroll.contentView();
+        clip.scrollToPoint(NSPoint::new(0.0, -clip.contentInsets().top));
+        self.page_scroll.reflectScrolledClipView(&clip);
     }
 
     /// The scroll view's document view, which holds the current page.
@@ -306,18 +337,6 @@ fn sidebar_cell(mtm: MainThreadMarker, page: PageId) -> Retained<NSView> {
     Retained::into_super(cell)
 }
 
-/// A page that isn't built yet: its title and a note.
-fn placeholder_page(mtm: MainThreadMarker, page: PageId) -> Retained<NSStackView> {
-    let stack = page_stack(mtm, page);
-    let note = NSTextField::labelWithString(
-        &NSString::from_str("These shortcuts can't be changed here yet."),
-        mtm,
-    );
-    note.setTextColor(Some(&NSColor::secondaryLabelColor()));
-    stack.addArrangedSubview(&note);
-    stack
-}
-
 /// An empty page: a vertical stack, inset, starting with the page's title.
 fn page_stack(mtm: MainThreadMarker, page: PageId) -> Retained<NSStackView> {
     let stack = NSStackView::new(mtm);
@@ -342,6 +361,52 @@ fn fill_width(page: &NSStackView, view: &NSView) {
     activate(&[view
         .widthAnchor()
         .constraintEqualToAnchor_constant(&page.widthAnchor(), -2.0 * INSET)]);
+}
+
+/// A main menu, so ⌘W and the editing shortcuts work in the window. vimos is an accessory
+/// app, so the menu bar itself never shows. There's no Quit: that's in the menu bar icon.
+fn install_main_menu(mtm: MainThreadMarker) {
+    let app = NSApplication::sharedApplication(mtm);
+    if app.mainMenu().is_some() {
+        return;
+    }
+    let item = |title: &str, action, key: &str| {
+        // SAFETY: a nil target sends `action` up the responder chain.
+        unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &NSString::from_str(title),
+                Some(action),
+                &NSString::from_str(key),
+            )
+        }
+    };
+    let submenu = |title: &str, items: &[Retained<NSMenuItem>]| {
+        let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(title));
+        for i in items {
+            menu.addItem(i);
+        }
+        let top = NSMenuItem::new(mtm);
+        top.setSubmenu(Some(&menu));
+        top
+    };
+    let main = NSMenu::new(mtm);
+    // The first menu is always the app menu.
+    main.addItem(&submenu("vimos", &[]));
+    main.addItem(&submenu(
+        "Edit",
+        &[
+            item("Cut", objc2::sel!(cut:), "x"),
+            item("Copy", objc2::sel!(copy:), "c"),
+            item("Paste", objc2::sel!(paste:), "v"),
+            item("Select All", objc2::sel!(selectAll:), "a"),
+        ],
+    ));
+    main.addItem(&submenu(
+        "Window",
+        &[item("Close", objc2::sel!(performClose:), "w")],
+    ));
+    app.setMainMenu(Some(&main));
 }
 
 fn activate(constraints: &[Retained<NSLayoutConstraint>]) {
@@ -413,6 +478,16 @@ define_class!(
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
             true
+        }
+
+        // SAFETY: the signature matches `-[NSResponder mouseDown:]`.
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, _event: &NSEvent) {
+            // A click on the page's background ends editing and recording, as in System
+            // Settings.
+            if let Some(window) = self.window() {
+                window.makeFirstResponder(None);
+            }
         }
     }
 );

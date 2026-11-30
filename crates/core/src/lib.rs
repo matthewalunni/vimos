@@ -27,6 +27,9 @@ pub use keymap::*;
 pub use labels::*;
 pub use scroll::*;
 pub use search::*;
-pub use settings_model::PageId;
+pub use settings_model::{
+    Edit, HotkeyRow, PageId, PageModel, Row, RowKind, clash_note, clashes_after, display_binding,
+    page_model, parse_font_size, restore_defaults,
+};
 pub use textgrid::*;
 pub use visual::*;

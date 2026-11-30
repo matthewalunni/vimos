@@ -20,6 +20,10 @@ impl ConfigDoc {
         self.set(table, key, Value::from(value));
     }
 
+    pub fn set_float(&mut self, table: &[&str], key: &str, value: f64) {
+        self.set(table, key, Value::from(value));
+    }
+
     /// Removes `key`, then drops any table that the removal left empty.
     pub fn remove(&mut self, table: &[&str], key: &str) {
         remove_in(self.0.as_table_mut(), table, key);

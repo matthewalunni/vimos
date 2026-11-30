@@ -11,7 +11,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSString, NSURL};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
-use vimos_core::{Config, ConfigDoc, PageId};
+use vimos_core::{Config, ConfigDoc, Edit, PageId};
 
 const ACCESSIBILITY_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
@@ -28,20 +28,23 @@ enum ConfigState {
     Broken(String),
 }
 
-fn config_state(text: &str) -> ConfigState {
-    match ConfigDoc::parse(text) {
+/// `text` is `config.toml` as read, or why it couldn't be.
+fn config_state(text: Result<String, String>) -> ConfigState {
+    let text = match text {
+        Ok(text) => text,
+        Err(e) => return ConfigState::Broken(e),
+    };
+    match ConfigDoc::parse(&text) {
         Ok(_) => ConfigState::Valid {
-            menu_bar_icon: Config::parse(text).0.general.menu_bar_icon,
+            menu_bar_icon: Config::parse(&text).0.general.menu_bar_icon,
         },
         Err(e) => ConfigState::Broken(format!("config.toml has an error: {e}")),
     }
 }
 
-/// `text` with `general.menu_bar_icon` set to `on`, everything else kept.
-fn with_menu_bar_icon(text: &str, on: bool) -> Result<String, String> {
-    let mut doc = ConfigDoc::parse(text).map_err(|e| format!("config.toml has an error: {e}"))?;
-    doc.set_bool(&["general"], "menu_bar_icon", on);
-    Ok(doc.to_string())
+/// The edit the "Show menu bar icon" switch makes.
+fn menu_bar_icon_edit(on: bool) -> Edit {
+    Edit::set_bool(&["general"], "menu_bar_icon", on)
 }
 
 /// `path` with the home directory written as `~`.
@@ -180,7 +183,7 @@ impl GeneralPage {
 impl State {
     fn refresh(&self) {
         self.refresh_permissions();
-        match config_state(&self.host.config_text()) {
+        match config_state(self.host.config_text()) {
             ConfigState::Valid { menu_bar_icon } => {
                 self.menu_bar_icon.setEnabled(true);
                 self.menu_bar_icon.setState(if menu_bar_icon {
@@ -211,8 +214,7 @@ impl State {
 
     fn toggle_menu_bar_icon(&self) {
         let on = self.menu_bar_icon.state() == NSControlStateValueOn;
-        let saved =
-            with_menu_bar_icon(&self.host.config_text(), on).and_then(|text| self.host.save(text));
+        let saved = self.host.apply(menu_bar_icon_edit(on));
         // Show what the file says now, whether or not the save worked.
         self.refresh();
         if let Err(e) = saved {
@@ -386,13 +388,13 @@ mod tests {
     #[test]
     fn valid_config_reports_the_menu_bar_icon() {
         assert_eq!(
-            config_state(""),
+            config_state(Ok(String::new())),
             ConfigState::Valid {
                 menu_bar_icon: true
             }
         );
         assert_eq!(
-            config_state("[general]\nmenu_bar_icon = false\n"),
+            config_state(Ok("[general]\nmenu_bar_icon = false\n".into())),
             ConfigState::Valid {
                 menu_bar_icon: false
             }
@@ -401,7 +403,7 @@ mod tests {
 
     #[test]
     fn broken_config_says_so() {
-        let ConfigState::Broken(message) = config_state("[general\n") else {
+        let ConfigState::Broken(message) = config_state(Ok("[general\n".into())) else {
             panic!("should be broken");
         };
         assert!(
@@ -411,19 +413,27 @@ mod tests {
     }
 
     #[test]
+    fn unreadable_config_says_why() {
+        assert_eq!(
+            config_state(Err("can't read config.toml: denied".into())),
+            ConfigState::Broken("can't read config.toml: denied".into())
+        );
+    }
+
+    #[test]
     fn menu_bar_switch_keeps_the_rest_of_the_file() {
         let text = "# mine\n[hint]\nalphabet = \"asdf\" # home row\n";
-        let out = with_menu_bar_icon(text, false).unwrap();
+        let out = menu_bar_icon_edit(false).apply_to(text).unwrap();
         assert!(out.starts_with(text), "{out}");
         assert!(out.contains("[general]\nmenu_bar_icon = false\n"), "{out}");
         assert!(!Config::parse(&out).0.general.menu_bar_icon, "{out}");
-        let back = with_menu_bar_icon(&out, true).unwrap();
+        let back = menu_bar_icon_edit(true).apply_to(&out).unwrap();
         assert!(back.contains("menu_bar_icon = true"), "{back}");
     }
 
     #[test]
     fn menu_bar_switch_refuses_a_broken_file() {
-        assert!(with_menu_bar_icon("[general\n", false).is_err());
+        assert!(menu_bar_icon_edit(false).apply_to("[general\n").is_err());
     }
 
     #[test]

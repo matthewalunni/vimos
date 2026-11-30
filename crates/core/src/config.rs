@@ -137,9 +137,9 @@ fn string_table(value: Option<&toml::Value>, path: &str, warnings: &mut Vec<Stri
 }
 
 impl Config {
-    /// Parses config text. Never fails: anything unusable falls back to its default and
-    /// adds a warning.
-    pub fn parse(text: &str) -> (Config, Vec<String>) {
+    /// Like `parse`, but keys that clash are kept as written instead of falling back to
+    /// the defaults, so the clash can be reported.
+    pub(crate) fn parse_unchecked(text: &str) -> (Config, Vec<String>) {
         let mut warnings = Vec::new();
         let raw: RawConfig = match toml::from_str(text) {
             Ok(c) => c,
@@ -197,6 +197,13 @@ impl Config {
         keys.scroll = parse_keymap("scroll", &scroll_raw, &mut warnings);
         keys.visual = parse_keymap("visual", &visual_raw, &mut warnings);
         keys.grid = parse_grid(&grid_raw, &mut warnings);
+        (config, warnings)
+    }
+
+    /// Parses config text. Never fails: anything unusable falls back to its default and
+    /// adds a warning.
+    pub fn parse(text: &str) -> (Config, Vec<String>) {
+        let (mut config, mut warnings) = Config::parse_unchecked(text);
         let alphabet = config.alphabet();
         let keys = &mut config.keys;
         if fall_back_on_clash(scroll_clashes(&keys.scroll), &mut warnings) {

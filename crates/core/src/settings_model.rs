@@ -1,4 +1,9 @@
 //! What the Settings window shows, kept apart from AppKit so it can be tested.
+use crate::{
+    Binding, Clash, Config, ConfigDoc, GridAction, Hotkeys, KeyAction, Keymap, ScrollAction,
+    VisualAction, format_binding, grid_clashes, hotkey_clashes, hotkey_symbols, parse_binding,
+    parse_hotkey, scroll_clashes, visual_clashes,
+};
 
 /// A page of the Settings window, in sidebar order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -43,9 +48,443 @@ impl PageId {
     }
 }
 
+/// One change to `config.toml`, applied to the file as it is when the change is saved.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Edit {
+    Set {
+        table: Vec<String>,
+        key: String,
+        value: String,
+    },
+    SetBool {
+        table: Vec<String>,
+        key: String,
+        value: bool,
+    },
+    SetFloat {
+        table: Vec<String>,
+        key: String,
+        value: f64,
+    },
+    /// Removes `keys` from `table`, and the table too if that empties it.
+    Remove {
+        table: Vec<String>,
+        keys: Vec<String>,
+    },
+}
+
+fn owned(table: &[&str]) -> Vec<String> {
+    table.iter().map(|s| (*s).to_string()).collect()
+}
+
+impl Edit {
+    pub fn set(table: &[&str], key: &str, value: &str) -> Edit {
+        Edit::Set {
+            table: owned(table),
+            key: key.into(),
+            value: value.into(),
+        }
+    }
+
+    pub fn set_bool(table: &[&str], key: &str, value: bool) -> Edit {
+        Edit::SetBool {
+            table: owned(table),
+            key: key.into(),
+            value,
+        }
+    }
+
+    pub fn set_float(table: &[&str], key: &str, value: f64) -> Edit {
+        Edit::SetFloat {
+            table: owned(table),
+            key: key.into(),
+            value,
+        }
+    }
+
+    pub fn remove(table: &[&str], keys: &[&str]) -> Edit {
+        Edit::Remove {
+            table: owned(table),
+            keys: owned(keys),
+        }
+    }
+
+    /// `text` with this edit made, everything else kept. Refuses a file that doesn't parse.
+    pub fn apply_to(&self, text: &str) -> Result<String, String> {
+        let mut doc =
+            ConfigDoc::parse(text).map_err(|e| format!("config.toml has an error: {e}"))?;
+        fn path(t: &[String]) -> Vec<&str> {
+            t.iter().map(String::as_str).collect()
+        }
+        match self {
+            Edit::Set { table, key, value } => doc.set_str(&path(table), key, value),
+            Edit::SetBool { table, key, value } => doc.set_bool(&path(table), key, *value),
+            Edit::SetFloat { table, key, value } => doc.set_float(&path(table), key, *value),
+            Edit::Remove { table, keys } => {
+                for key in keys {
+                    doc.remove(&path(table), key);
+                }
+            }
+        }
+        Ok(doc.to_string())
+    }
+}
+
+/// What a row's field takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowKind {
+    /// One plain key.
+    Key,
+    /// One plain key, or two in a row (scroll `top`).
+    TwoKeys,
+    /// Grid cell `n` (0–8, row by row): one letter of `cells`.
+    Cell(usize),
+    /// The hint alphabet.
+    Text,
+    /// The hint font size.
+    Number,
+}
+
+/// A mode's global hotkey.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HotkeyRow {
+    /// The id it's registered under (see `vimos_macos::hotkeys`).
+    pub id: u32,
+    /// The key in `[hotkeys]`.
+    pub key: &'static str,
+    /// Shown, e.g. `⌥;`; empty when it's off.
+    pub value: String,
+}
+
+/// One setting on a page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub table: &'static [&'static str],
+    pub key: &'static str,
+    pub label: &'static str,
+    /// Shown, e.g. `⇥ Tab`.
+    pub value: String,
+    pub kind: RowKind,
+}
+
+/// What a mode page shows: its hotkey, then its settings in titled groups.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageModel {
+    pub hotkey: Option<HotkeyRow>,
+    pub groups: Vec<(&'static str, Vec<Row>)>,
+}
+
+const SCROLL: &[&str] = &["keys", "scroll"];
+const VISUAL: &[&str] = &["keys", "visual"];
+const GRID: &[&str] = &["keys", "grid"];
+const HOTKEYS: &[&str] = &["hotkeys"];
+const HINT: &[&str] = &["hint"];
+
+/// Where grid cell `n` sits, for its row label.
+const CELL_LABELS: [&str; 9] = [
+    "Top left",
+    "Top",
+    "Top right",
+    "Left",
+    "Middle",
+    "Right",
+    "Bottom left",
+    "Bottom",
+    "Bottom right",
+];
+
+/// The mode hotkey name for `page`, and the id it registers under.
+fn hotkey_of(page: PageId) -> Option<(&'static str, u32)> {
+    match page {
+        PageId::General => None,
+        PageId::Hint => Some(("hint", 1)),
+        PageId::Scroll => Some(("scroll", 2)),
+        PageId::Grid => Some(("grid", 3)),
+        PageId::Visual => Some(("visual", 4)),
+    }
+}
+
+fn key_rows<A: KeyAction>(table: &'static [&'static str], k: &Keymap<A>, of: &[A]) -> Vec<Row> {
+    of.iter()
+        .map(|&a| Row {
+            table,
+            key: a.name(),
+            label: a.label(),
+            value: display_binding(&k.get(a)),
+            kind: if a.allows_two_keys() {
+                RowKind::TwoKeys
+            } else {
+                RowKind::Key
+            },
+        })
+        .collect()
+}
+
+/// What `page` shows for `config` (the effective config: clashed modes show defaults).
+pub fn page_model(page: PageId, config: &Config) -> PageModel {
+    use ScrollAction as S;
+    use VisualAction as V;
+    let hotkey = hotkey_of(page).map(|(key, id)| HotkeyRow {
+        id,
+        key,
+        value: config
+            .hotkeys
+            .get(key)
+            .map(|h| hotkey_symbols(&h))
+            .unwrap_or_default(),
+    });
+    let keys = &config.keys;
+    let groups = match page {
+        PageId::General => Vec::new(),
+        PageId::Hint => vec![(
+            "Labels",
+            vec![
+                Row {
+                    table: HINT,
+                    key: "alphabet",
+                    label: "Label letters",
+                    value: config.hint.alphabet.clone(),
+                    kind: RowKind::Text,
+                },
+                Row {
+                    table: HINT,
+                    key: "font_size",
+                    label: "Font size",
+                    value: config.hint.font_size.to_string(),
+                    kind: RowKind::Number,
+                },
+            ],
+        )],
+        PageId::Scroll => {
+            let s = &keys.scroll;
+            vec![
+                (
+                    "Move",
+                    key_rows(
+                        SCROLL,
+                        s,
+                        &[
+                            S::Down,
+                            S::Up,
+                            S::Left,
+                            S::Right,
+                            S::HalfDown,
+                            S::HalfUp,
+                            S::Top,
+                            S::Bottom,
+                            S::NextPane,
+                        ],
+                    ),
+                ),
+                (
+                    "Search",
+                    key_rows(SCROLL, s, &[S::Search, S::SearchNext, S::SearchPrev]),
+                ),
+                (
+                    "Other",
+                    key_rows(SCROLL, s, &[S::Visual, S::VisualLine, S::Exit]),
+                ),
+            ]
+        }
+        PageId::Visual => {
+            let v = &keys.visual;
+            vec![
+                (
+                    "Move",
+                    key_rows(
+                        VISUAL,
+                        v,
+                        &[
+                            V::Left,
+                            V::Right,
+                            V::WordNext,
+                            V::WordPrev,
+                            V::WordEnd,
+                            V::LineStart,
+                            V::LineEnd,
+                            V::Down,
+                            V::Up,
+                        ],
+                    ),
+                ),
+                (
+                    "Select",
+                    key_rows(VISUAL, v, &[V::Charwise, V::Linewise, V::Copy]),
+                ),
+                ("Other", key_rows(VISUAL, v, &[V::Search])),
+            ]
+        }
+        PageId::Grid => vec![
+            (
+                "Cells",
+                keys.grid
+                    .cells
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| Row {
+                        table: GRID,
+                        key: "cells",
+                        label: CELL_LABELS[i],
+                        value: c.to_string(),
+                        kind: RowKind::Cell(i),
+                    })
+                    .collect(),
+            ),
+            (
+                "Actions",
+                key_rows(GRID, &keys.grid.actions, GridAction::ALL),
+            ),
+        ],
+    };
+    PageModel { hotkey, groups }
+}
+
+/// A binding as the window shows it: named keys get their symbol, `g g` stays as is.
+pub fn display_binding(b: &Binding) -> String {
+    format_binding(b)
+        .split(' ')
+        .map(|stroke| match stroke {
+            "tab" => "⇥ Tab",
+            "space" => "Space",
+            "backspace" => "⌫",
+            "enter" => "↩",
+            other => other,
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The edits that put `page` back to its defaults: its hotkey and its keys.
+pub fn restore_defaults(page: PageId) -> Vec<Edit> {
+    fn names<A: KeyAction>() -> Vec<&'static str> {
+        A::ALL.iter().map(|a| a.name()).collect()
+    }
+    let Some((hotkey, _)) = hotkey_of(page) else {
+        return Vec::new();
+    };
+    let (table, keys) = match page {
+        PageId::General => return Vec::new(),
+        PageId::Hint => (HINT, vec!["alphabet", "font_size"]),
+        PageId::Scroll => (SCROLL, names::<ScrollAction>()),
+        PageId::Visual => (VISUAL, names::<VisualAction>()),
+        PageId::Grid => (GRID, {
+            let mut k = vec!["cells"];
+            k.extend(names::<GridAction>());
+            k
+        }),
+    };
+    vec![Edit::remove(HOTKEYS, &[hotkey]), Edit::remove(table, &keys)]
+}
+
+/// Why `value` can't go in `table.key`, if it can't. For `cells`, the letters (repeats
+/// allowed here: a repeat is a clash, reported as one).
+fn check_value(table: &[&str], key: &str, value: &str) -> Result<Option<[char; 9]>, String> {
+    fn action<A: KeyAction>(key: &str, value: &str) -> Result<(), String> {
+        let a = A::ALL
+            .iter()
+            .find(|a| a.name() == key)
+            .ok_or_else(|| format!("\"{key}\" is not a known action"))?;
+        let b = parse_binding(value)?;
+        if b.second.is_some() && !a.allows_two_keys() {
+            return Err("only one key is allowed here".into());
+        }
+        Ok(())
+    }
+    match (table, key) {
+        (["hotkeys"], name) if Hotkeys::NAMES.contains(&name) => parse_hotkey(value).map(|_| ()),
+        (["keys", "scroll"], key) => action::<ScrollAction>(key, value),
+        (["keys", "visual"], key) => action::<VisualAction>(key, value),
+        (["keys", "grid"], "cells") => {
+            let letters: Vec<char> = value.chars().flat_map(char::to_lowercase).collect();
+            return match <[char; 9]>::try_from(letters) {
+                Ok(l) if l.iter().all(char::is_ascii_alphabetic) => Ok(Some(l)),
+                _ => Err("the grid needs 9 letters".into()),
+            };
+        }
+        (["keys", "grid"], key) => action::<GridAction>(key, value),
+        (["hint"], "alphabet") => {
+            let mut distinct: Vec<char> = Vec::new();
+            for c in value.chars().flat_map(char::to_lowercase) {
+                if !c.is_whitespace() && !distinct.contains(&c) {
+                    distinct.push(c);
+                }
+            }
+            if distinct.len() < 2 {
+                return Err("the alphabet needs at least 2 different letters".into());
+            }
+            Ok(())
+        }
+        _ => Err(format!("{}.{key} can't be set here", table.join("."))),
+    }
+    .map(|()| None)
+}
+
+/// The clashes `config.toml` would have if `table.key` were set to `value`. `Err` when the
+/// value isn't valid there, or the file doesn't parse.
+pub fn clashes_after(
+    text: &str,
+    table: &[&str],
+    key: &str,
+    value: &str,
+) -> Result<Vec<Clash>, String> {
+    let cells = check_value(table, key, value)?;
+    let edited = Edit::set(table, key, value).apply_to(text)?;
+    let (mut config, _) = Config::parse_unchecked(&edited);
+    if let Some(cells) = cells {
+        // Parsing drops repeated letters; keep them so they show up as a clash.
+        config.keys.grid.cells = cells;
+    }
+    let keys = &config.keys;
+    Ok(match table {
+        ["hotkeys"] => hotkey_clashes(&config.hotkeys),
+        ["keys", "scroll"] => scroll_clashes(&keys.scroll),
+        ["keys", "visual"] | ["hint"] => visual_clashes(&keys.visual, &config.alphabet()),
+        ["keys", "grid"] => grid_clashes(&keys.grid),
+        _ => Vec::new(),
+    })
+}
+
+/// The red line under a row whose new value clashes. `mine` is the row's name in the
+/// clashes: its label, its hotkey name, or `Cell x` for a grid cell.
+pub fn clash_note(clashes: &[Clash], mine: &str) -> String {
+    let other = clashes.iter().find_map(|c| {
+        if c.a == mine {
+            Some((c, &c.b))
+        } else if c.b == mine {
+            Some((c, &c.a))
+        } else {
+            None
+        }
+    });
+    match other {
+        Some((c, name)) if c.mode == "hotkeys" => {
+            format!("Also used by the {} hotkey", capitalized(name))
+        }
+        Some((_, name)) => format!("Also used by \u{201c}{name}\u{201d}"),
+        None => clashes.first().map(ToString::to_string).unwrap_or_default(),
+    }
+}
+
+fn capitalized(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// A font size typed into the Hint page.
+pub fn parse_font_size(s: &str) -> Result<f64, String> {
+    match s.trim().parse::<f64>() {
+        Ok(n) if n.is_finite() && n > 0.0 => Ok(n),
+        _ => Err("the font size must be a number above 0".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parse_binding;
 
     #[test]
     fn sidebar_order_and_titles() {
@@ -65,5 +504,233 @@ mod tests {
     #[test]
     fn defaults_to_general() {
         assert_eq!(PageId::default(), PageId::General);
+    }
+
+    #[test]
+    fn scroll_page_shows_effective_keys_and_hotkey() {
+        // The brief had `n` here, but `n` is scroll's "Next match": that file clashes and
+        // shows the defaults (see the test below). `m` is free.
+        let (c, _) = Config::parse("[keys.scroll]\ndown = \"m\"\n");
+        let m = page_model(PageId::Scroll, &c);
+        assert_eq!(m.hotkey.unwrap().value, "⌥.");
+        let down = m
+            .groups
+            .iter()
+            .flat_map(|g| &g.1)
+            .find(|r| r.key == "down")
+            .unwrap();
+        assert_eq!(down.value, "m");
+    }
+
+    #[test]
+    fn clashing_edit_is_reported_not_applied() {
+        let cl = clashes_after("", &["keys", "scroll"], "down", "k").unwrap();
+        assert_eq!(cl.len(), 1);
+        assert!(clashes_after("", &["keys", "scroll"], "down", "esc").is_err());
+    }
+
+    #[test]
+    fn page_shows_defaults_when_file_mode_clashed() {
+        let (c, _) = Config::parse("[keys.scroll]\ndown = \"k\"\n");
+        let m = page_model(PageId::Scroll, &c);
+        let down = m
+            .groups
+            .iter()
+            .flat_map(|g| &g.1)
+            .find(|r| r.key == "down")
+            .unwrap();
+        assert_eq!(down.value, "j");
+    }
+
+    fn row<'a>(m: &'a PageModel, key: &str) -> &'a Row {
+        m.groups
+            .iter()
+            .flat_map(|g| &g.1)
+            .find(|r| r.key == key)
+            .unwrap()
+    }
+
+    #[test]
+    fn groups_follow_the_spec() {
+        let c = Config::default();
+        let titles = |p| {
+            page_model(p, &c)
+                .groups
+                .iter()
+                .map(|g| g.0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(titles(PageId::Scroll), ["Move", "Search", "Other"]);
+        assert_eq!(titles(PageId::Visual), ["Move", "Select", "Other"]);
+        assert_eq!(titles(PageId::Grid), ["Cells", "Actions"]);
+        assert_eq!(titles(PageId::Hint), ["Labels"]);
+        assert_eq!(page_model(PageId::General, &c).hotkey, None);
+        // Every action appears exactly once.
+        let count = |p| {
+            page_model(p, &c)
+                .groups
+                .iter()
+                .map(|g| g.1.len())
+                .sum::<usize>()
+        };
+        assert_eq!(count(PageId::Scroll), ScrollAction::ALL.len());
+        assert_eq!(count(PageId::Visual), VisualAction::ALL.len());
+        assert_eq!(count(PageId::Grid), 9 + GridAction::ALL.len());
+    }
+
+    #[test]
+    fn hotkey_rows_carry_their_registration_id() {
+        let c = Config::default();
+        let ids: Vec<_> = [PageId::Hint, PageId::Scroll, PageId::Grid, PageId::Visual]
+            .iter()
+            .map(|&p| page_model(p, &c).hotkey.unwrap())
+            .map(|h| (h.key, h.id))
+            .collect();
+        assert_eq!(
+            ids,
+            [("hint", 1), ("scroll", 2), ("grid", 3), ("visual", 4)]
+        );
+        let (off, _) = Config::parse("[hotkeys]\nhint = \"\"\n");
+        assert_eq!(page_model(PageId::Hint, &off).hotkey.unwrap().value, "");
+    }
+
+    #[test]
+    fn named_keys_display_nicely() {
+        let c = Config::default();
+        let s = page_model(PageId::Scroll, &c);
+        assert_eq!(row(&s, "next_pane").value, "⇥ Tab");
+        assert_eq!(row(&s, "top").value, "g g");
+        assert_eq!(row(&s, "top").kind, RowKind::TwoKeys);
+        assert_eq!(row(&s, "bottom").value, "G");
+        let g = page_model(PageId::Grid, &c);
+        assert_eq!(row(&g, "click").value, "Space");
+        assert_eq!(row(&g, "zoom_out").value, "⌫");
+        assert_eq!(display_binding(&parse_binding("enter").unwrap()), "↩");
+        let cells: Vec<_> = g.groups[0].1.iter().map(|r| r.value.as_str()).collect();
+        assert_eq!(cells, ["q", "w", "e", "a", "s", "d", "z", "x", "c"]);
+        assert_eq!(g.groups[0].1[4].kind, RowKind::Cell(4));
+        let h = page_model(PageId::Hint, &c);
+        assert_eq!(row(&h, "alphabet").value, "asdfghjkl");
+        assert_eq!(row(&h, "font_size").value, "13");
+    }
+
+    #[test]
+    fn edits_apply_to_the_file_as_it_is() {
+        let text = "# mine\n[keys.scroll]\nup = \"k\" # keep\n";
+        let out = Edit::set(&["keys", "scroll"], "down", "m")
+            .apply_to(text)
+            .unwrap();
+        assert!(out.starts_with(text), "{out}");
+        assert!(out.contains("down = \"m\""), "{out}");
+        let out = Edit::set_bool(&["general"], "menu_bar_icon", false)
+            .apply_to("")
+            .unwrap();
+        assert_eq!(out, "[general]\nmenu_bar_icon = false\n");
+        let out = Edit::set_float(&["hint"], "font_size", 15.0)
+            .apply_to("")
+            .unwrap();
+        assert_eq!(Config::parse(&out).0.hint.font_size, 15.0);
+        assert!(
+            Edit::set(&["hint"], "alphabet", "ab")
+                .apply_to("[hint\n")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn remove_takes_only_the_named_keys() {
+        let text = "[keys.scroll]\ndown = \"m\"\nmystery = 1\n[hotkeys]\nscroll = \"cmd+k\"\nhint = \"cmd+j\"\n";
+        let mut out = text.to_string();
+        for e in restore_defaults(PageId::Scroll) {
+            out = e.apply_to(&out).unwrap();
+        }
+        assert!(!out.contains("down"), "{out}");
+        assert!(!out.contains("scroll = "), "{out}");
+        assert!(out.contains("mystery = 1"), "{out}");
+        assert!(out.contains("hint = \"cmd+j\""), "{out}");
+    }
+
+    #[test]
+    fn restore_defaults_empties_each_page() {
+        let text = "[hotkeys]\nhint = \"cmd+j\"\nscroll = \"cmd+k\"\ngrid = \"cmd+l\"\nvisual = \"cmd+m\"\n\
+            [hint]\nalphabet = \"ab\"\nfont_size = 20.0\n\
+            [keys.scroll]\ntop = \"t t\"\n[keys.visual]\ncopy = \"c\"\n\
+            [keys.grid]\ncells = \"abcdefghi\"\nclick = \"enter\"\n";
+        let mut out = text.to_string();
+        for p in [PageId::Hint, PageId::Scroll, PageId::Visual, PageId::Grid] {
+            for e in restore_defaults(p) {
+                out = e.apply_to(&out).unwrap();
+            }
+        }
+        assert_eq!(out.trim(), "", "{out}");
+        assert!(restore_defaults(PageId::General).is_empty());
+    }
+
+    #[test]
+    fn clashes_after_checks_the_edited_mode() {
+        // Hotkeys.
+        let c = clashes_after("", &["hotkeys"], "hint", "option+.").unwrap();
+        assert_eq!(clash_note(&c, "hint"), "Also used by the Scroll hotkey");
+        assert!(
+            clashes_after("", &["hotkeys"], "hint", "")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(clashes_after("", &["hotkeys"], "hint", ";").is_err());
+        // Two keys only for top.
+        assert!(
+            clashes_after("", &["keys", "scroll"], "top", "t t")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(clashes_after("", &["keys", "scroll"], "down", "t t").is_err());
+        assert!(clashes_after("", &["keys", "scroll"], "nope", "t").is_err());
+        // A key on the first key of top.
+        let c = clashes_after("", &["keys", "scroll"], "down", "g").unwrap();
+        assert_eq!(clash_note(&c, "Down"), "Also used by \u{201c}Top\u{201d}");
+        // Visual search against the alphabet, from either side.
+        let c = clashes_after("", &["keys", "visual"], "search", "a").unwrap();
+        assert_eq!(
+            clash_note(&c, "Search"),
+            "Also used by \u{201c}Hint letter a\u{201d}"
+        );
+        let c = clashes_after("", &["hint"], "alphabet", "ab/").unwrap();
+        assert_eq!(c.len(), 1);
+        assert!(clashes_after("", &["hint"], "alphabet", "aa").is_err());
+        // Grid cells: a repeat, and a cell on an action's key.
+        let c = clashes_after("", &["keys", "grid"], "cells", "qwqasdzxc").unwrap();
+        assert_eq!(
+            clash_note(&c, "Cell q"),
+            "Also used by \u{201c}Cell q\u{201d}"
+        );
+        assert!(clashes_after("", &["keys", "grid"], "cells", "qwe").is_err());
+        let c = clashes_after(
+            "[keys.grid]\nclick = \"m\"\n",
+            &["keys", "grid"],
+            "cells",
+            "mweasdzxc",
+        )
+        .unwrap();
+        assert_eq!(
+            clash_note(&c, "Cell m"),
+            "Also used by \u{201c}Click\u{201d}"
+        );
+        // A broken file is an error, not a clash.
+        assert!(clashes_after("[hint\n", &["hint"], "alphabet", "ab").is_err());
+    }
+
+    #[test]
+    fn clash_note_falls_back_to_the_whole_clash() {
+        let c = clashes_after("", &["keys", "scroll"], "down", "k").unwrap();
+        assert_eq!(clash_note(&c, "Down"), "Also used by \u{201c}Up\u{201d}");
+        assert_eq!(clash_note(&c, "Left"), c[0].to_string());
+    }
+
+    #[test]
+    fn font_size_must_be_positive() {
+        assert_eq!(parse_font_size(" 15 "), Ok(15.0));
+        assert!(parse_font_size("0").is_err());
+        assert!(parse_font_size("big").is_err());
+        assert!(parse_font_size("NaN").is_err());
     }
 }
