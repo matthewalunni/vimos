@@ -1,8 +1,8 @@
 //! What the Settings window shows, kept apart from AppKit so it can be tested.
 use crate::{
-    Binding, Clash, Config, ConfigDoc, GridAction, Hotkeys, KeyAction, Keymap, ScrollAction,
-    VisualAction, format_binding, grid_clashes, hotkey_clashes, hotkey_symbols, parse_binding,
-    parse_hotkey, scroll_clashes, visual_clashes,
+    Binding, Clash, Config, ConfigDoc, GridAction, Hotkeys, KeyAction, Keymap, MIN_POINTS_SPACING,
+    ScrollAction, VisualAction, format_binding, grid_clashes, hotkey_clashes, hotkey_symbols,
+    parse_binding, parse_hotkey, scroll_clashes, visual_clashes,
 };
 
 /// A page of the Settings window, in sidebar order.
@@ -11,6 +11,7 @@ pub enum PageId {
     #[default]
     General,
     Hint,
+    Points,
     Scroll,
     Visual,
     Grid,
@@ -18,9 +19,10 @@ pub enum PageId {
 
 impl PageId {
     /// Every page, in sidebar order.
-    pub const ALL: [PageId; 5] = [
+    pub const ALL: [PageId; 6] = [
         PageId::General,
         PageId::Hint,
+        PageId::Points,
         PageId::Scroll,
         PageId::Visual,
         PageId::Grid,
@@ -31,6 +33,7 @@ impl PageId {
         match self {
             PageId::General => "General",
             PageId::Hint => "Hint",
+            PageId::Points => "Points",
             PageId::Scroll => "Scroll",
             PageId::Visual => "Visual",
             PageId::Grid => "Grid",
@@ -150,9 +153,9 @@ pub enum RowKind {
     TwoKeys,
     /// Grid cell `n` (0–8, row by row): one letter of `cells`.
     Cell(usize),
-    /// The hint alphabet.
+    /// Label letters (hint or points alphabet).
     Text,
-    /// The hint font size.
+    /// A number: the hint font size, or the points spacing.
     Number,
 }
 
@@ -190,6 +193,7 @@ const VISUAL: &[&str] = &["keys", "visual"];
 const GRID: &[&str] = &["keys", "grid"];
 const HOTKEYS: &[&str] = &["hotkeys"];
 const HINT: &[&str] = &["hint"];
+const POINTS: &[&str] = &["points"];
 
 /// Where grid cell `n` sits, for its row label.
 const CELL_LABELS: [&str; 9] = [
@@ -212,6 +216,7 @@ fn hotkey_of(page: PageId) -> Option<(&'static str, u32)> {
         PageId::Scroll => Some(("scroll", 2)),
         PageId::Grid => Some(("grid", 3)),
         PageId::Visual => Some(("visual", 4)),
+        PageId::Points => Some(("points", 5)),
     }
 }
 
@@ -263,6 +268,26 @@ pub fn page_model(page: PageId, config: &Config) -> PageModel {
                     label: "Font size",
                     value: config.hint.font_size.to_string(),
                     kind: RowKind::Number,
+                },
+            ],
+        )],
+        PageId::Points => vec![(
+            "Labels",
+            vec![
+                Row {
+                    table: POINTS,
+                    key: "spacing",
+                    label: "Spacing",
+                    value: config.points.spacing.to_string(),
+                    kind: RowKind::Number,
+                },
+                Row {
+                    table: POINTS,
+                    key: "alphabet",
+                    label: "Label letters",
+                    // Empty: the field shows the hint letters as a placeholder.
+                    value: config.points.alphabet.clone(),
+                    kind: RowKind::Text,
                 },
             ],
         )],
@@ -375,6 +400,7 @@ pub fn restore_defaults(page: PageId) -> Option<Edit> {
     let (table, keys) = match page {
         PageId::General => return None,
         PageId::Hint => (HINT, vec!["alphabet", "font_size"]),
+        PageId::Points => (POINTS, vec!["alphabet", "spacing"]),
         PageId::Scroll => (SCROLL, names::<ScrollAction>()),
         PageId::Visual => (VISUAL, names::<VisualAction>()),
         PageId::Grid => (GRID, {
@@ -472,6 +498,7 @@ pub fn page_warnings(page: PageId, warnings: &[String]) -> Vec<String> {
             || match page {
                 PageId::General => false,
                 PageId::Hint => w.starts_with("hint.") || w.contains("Hint letter"),
+                PageId::Points => w.starts_with("points."),
                 PageId::Scroll => w.starts_with("keys.scroll") || w.starts_with("scroll: "),
                 PageId::Visual => w.starts_with("keys.visual") || w.starts_with("visual: "),
                 PageId::Grid => w.starts_with("keys.grid") || w.starts_with("grid: "),
@@ -510,7 +537,9 @@ fn check_value(table: &[&str], key: &str, value: &str) -> Result<Option<[char; 9
             };
         }
         (["keys", "grid"], key) => action::<GridAction>(key, value),
-        (["hint"], "alphabet") => {
+        // Empty: points mode uses the hint letters.
+        (["points"], "alphabet") if value.trim().is_empty() => Ok(()),
+        (["hint"] | ["points"], "alphabet") => {
             let mut distinct: Vec<char> = Vec::new();
             for c in value.chars().flat_map(char::to_lowercase) {
                 if !c.is_whitespace() && !distinct.contains(&c) {
@@ -589,6 +618,40 @@ pub fn parse_font_size(s: &str) -> Result<f64, String> {
     }
 }
 
+/// A number typed into `table.key` (a `RowKind::Number` row).
+pub fn parse_number(table: &[&str], key: &str, s: &str) -> Result<f64, String> {
+    match (table, key) {
+        (["points"], "spacing") => match s.trim().parse::<f64>() {
+            Ok(n) if n.is_finite() && n >= MIN_POINTS_SPACING => Ok(n),
+            _ => Err(format!(
+                "the spacing must be a number of at least {MIN_POINTS_SPACING}"
+            )),
+        },
+        _ => parse_font_size(s),
+    }
+}
+
+/// What `table.key` holds in `config`, as its row shows it: so a field left as it was
+/// isn't saved again.
+pub fn current_value(config: &Config, table: &[&str], key: &str) -> Option<String> {
+    PageId::ALL
+        .iter()
+        .flat_map(|&p| page_model(p, config).groups)
+        .flat_map(|(_, rows)| rows)
+        .find(|r| r.table == table && r.key == key)
+        .map(|r| r.value)
+}
+
+/// The edit that saves `value` in `table.key`: an empty points alphabet is taken out of
+/// the file, so points mode follows the hint letters again.
+pub fn edit_for(table: &[&str], key: &str, value: &str) -> Edit {
+    if table == POINTS && key == "alphabet" && value.trim().is_empty() {
+        Edit::remove(table, &[key])
+    } else {
+        Edit::set(table, key, value)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -597,7 +660,10 @@ mod tests {
     #[test]
     fn sidebar_order_and_titles() {
         let titles: Vec<_> = PageId::ALL.iter().map(|p| p.title()).collect();
-        assert_eq!(titles, ["General", "Hint", "Scroll", "Visual", "Grid"]);
+        assert_eq!(
+            titles,
+            ["General", "Hint", "Points", "Scroll", "Visual", "Grid"]
+        );
     }
 
     #[test]
@@ -689,15 +755,31 @@ mod tests {
     #[test]
     fn hotkey_rows_carry_their_registration_id() {
         let c = Config::default();
-        let ids: Vec<_> = [PageId::Hint, PageId::Scroll, PageId::Grid, PageId::Visual]
-            .iter()
-            .map(|&p| page_model(p, &c).hotkey.unwrap())
-            .map(|h| (h.key, h.id))
-            .collect();
+        let ids: Vec<_> = [
+            PageId::Hint,
+            PageId::Scroll,
+            PageId::Grid,
+            PageId::Visual,
+            PageId::Points,
+        ]
+        .iter()
+        .map(|&p| page_model(p, &c).hotkey.unwrap())
+        .map(|h| (h.key, h.id))
+        .collect();
         assert_eq!(
             ids,
-            [("hint", 1), ("scroll", 2), ("grid", 3), ("visual", 4)]
+            [
+                ("hint", 1),
+                ("scroll", 2),
+                ("grid", 3),
+                ("visual", 4),
+                ("points", 5)
+            ]
         );
+        // The id is the position in `Hotkeys::NAMES`, plus one.
+        for (key, id) in ids {
+            assert_eq!(Hotkeys::NAMES[id as usize - 1], key);
+        }
         let (off, _) = Config::parse("[hotkeys]\nhint = \"\"\n");
         assert_eq!(page_model(PageId::Hint, &off).hotkey.unwrap().value, "");
     }
@@ -761,11 +843,17 @@ mod tests {
     #[test]
     fn restore_defaults_empties_each_page() {
         let text = "[hotkeys]\nhint = \"cmd+j\"\nscroll = \"cmd+k\"\ngrid = \"cmd+l\"\nvisual = \"cmd+m\"\n\
-            [hint]\nalphabet = \"ab\"\nfont_size = 20.0\n\
+            points = \"cmd+n\"\n[points]\nalphabet = \"qwer\"\nspacing = 80.0\n[hint]\nalphabet = \"ab\"\nfont_size = 20.0\n\
             [keys.scroll]\ntop = \"t t\"\n[keys.visual]\ncopy = \"c\"\n\
             [keys.grid]\ncells = \"abcdefghi\"\nclick = \"enter\"\n";
         let mut out = text.to_string();
-        for p in [PageId::Hint, PageId::Scroll, PageId::Visual, PageId::Grid] {
+        for p in [
+            PageId::Hint,
+            PageId::Points,
+            PageId::Scroll,
+            PageId::Visual,
+            PageId::Grid,
+        ] {
             out = restore_defaults(p).unwrap().apply_to(&out).unwrap();
         }
         assert_eq!(out.trim(), "", "{out}");
@@ -830,6 +918,73 @@ mod tests {
         let c = clashes_after("", &["keys", "scroll"], "down", "k").unwrap();
         assert_eq!(clash_note(&c, "Down"), "Also used by \u{201c}Up\u{201d}");
         assert_eq!(clash_note(&c, "Left"), c[0].to_string());
+    }
+
+    #[test]
+    fn points_page_shows_hotkey_spacing_and_letters() {
+        let c = Config::default();
+        let m = page_model(PageId::Points, &c);
+        assert_eq!(m.hotkey.as_ref().unwrap().value, "⌥'");
+        assert_eq!(row(&m, "spacing").value, "50");
+        assert_eq!(row(&m, "spacing").kind, RowKind::Number);
+        // Unset: empty, so the field shows the hint letters as its placeholder.
+        assert_eq!(row(&m, "alphabet").value, "");
+        assert_eq!(row(&m, "alphabet").kind, RowKind::Text);
+        let (c, _) = Config::parse("[points]\nalphabet = \"qwer\"\nspacing = 70\n");
+        let m = page_model(PageId::Points, &c);
+        assert_eq!(row(&m, "alphabet").value, "qwer");
+        assert_eq!(row(&m, "spacing").value, "70");
+        assert_eq!(
+            current_value(&c, &["points"], "spacing").as_deref(),
+            Some("70")
+        );
+        assert_eq!(
+            current_value(&c, &["hint"], "alphabet").as_deref(),
+            Some("asdfghjkl")
+        );
+    }
+
+    #[test]
+    fn points_letters_can_be_cleared_back_to_the_hint_letters() {
+        assert!(
+            clashes_after("", &["points"], "alphabet", "")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(clashes_after("", &["points"], "alphabet", "qq").is_err());
+        let text = "[points]\nalphabet = \"qwer\"\n";
+        let out = edit_for(&["points"], "alphabet", " ")
+            .apply_to(text)
+            .unwrap();
+        assert_eq!(out.trim(), "");
+        let out = edit_for(&["points"], "alphabet", "zxcv")
+            .apply_to("")
+            .unwrap();
+        assert_eq!(
+            Config::parse(&out).0.points_alphabet(),
+            vec!['z', 'x', 'c', 'v']
+        );
+        // Points letters never meet visual mode's keys: no clash on `/`.
+        assert!(
+            clashes_after("", &["points"], "alphabet", "ab/")
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn spacing_has_a_floor() {
+        assert_eq!(parse_number(&["points"], "spacing", " 60 "), Ok(60.0));
+        assert!(parse_number(&["points"], "spacing", "10").is_err());
+        assert!(parse_number(&["points"], "spacing", "wide").is_err());
+        assert_eq!(parse_number(&["hint"], "font_size", "15"), Ok(15.0));
+    }
+
+    #[test]
+    fn points_warnings_go_to_the_points_page() {
+        let (_, w) = Config::parse("[points]\nspacing = 5\n");
+        assert_eq!(page_warnings(PageId::Points, &w).len(), 1, "{w:?}");
+        assert!(page_warnings(PageId::Hint, &w).is_empty());
     }
 
     #[test]

@@ -52,7 +52,7 @@ warn_old_bindings() {
     for f in "$HOME/.aerospace.toml" "$HOME/.skhdrc"; do
         [ -f "$f" ] || continue
         if grep -qF -e 'vimos ' -e '/vimos' "$f" 2>/dev/null; then
-            echo "vimos now has its own hotkeys (Option-; . / v). Remove the vimos bindings from $f, or clear the vimos hotkeys in Settings, so one key doesn't run a mode twice."
+            echo "vimos now has its own hotkeys (Option-; ' . / v). Remove the vimos bindings from $f, or clear the vimos hotkeys in Settings, so one key doesn't run a mode twice."
         fi
     done
     return 0

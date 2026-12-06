@@ -309,6 +309,7 @@ fn page_symbol(page: PageId) -> &'static str {
         PageId::Scroll => "arrow.up.arrow.down",
         PageId::Visual => "text.cursor",
         PageId::Grid => "square.grid.3x3",
+        PageId::Points => "circle.grid.3x3",
     }
 }
 

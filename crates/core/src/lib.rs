@@ -30,8 +30,9 @@ pub use points::*;
 pub use scroll::*;
 pub use search::*;
 pub use settings_model::{
-    Edit, HotkeyRow, PageId, PageModel, Row, RowKind, clash_note, clashes_after, display_binding,
-    page_model, page_warnings, parse_font_size, restore_clashes, restore_defaults, restore_note,
+    Edit, HotkeyRow, PageId, PageModel, Row, RowKind, clash_note, clashes_after, current_value,
+    display_binding, edit_for, page_model, page_warnings, parse_font_size, parse_number,
+    restore_clashes, restore_defaults, restore_note,
 };
 pub use textgrid::*;
 pub use visual::*;

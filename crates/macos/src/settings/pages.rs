@@ -13,8 +13,9 @@ use objc2_app_kit::{
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
 use std::rc::{Rc, Weak};
 use vimos_core::{
-    Config, ConfigDoc, Edit, PageId, Row, RowKind, clash_note, clashes_after, page_model,
-    page_warnings, parse_font_size, restore_clashes, restore_defaults, restore_note,
+    Config, ConfigDoc, Edit, PageId, Row, RowKind, clash_note, clashes_after, current_value,
+    edit_for, page_model, page_warnings, parse_number, restore_clashes, restore_defaults,
+    restore_note,
 };
 
 const FIELD_WIDTH: f64 = 140.0;
@@ -219,7 +220,15 @@ impl State {
             };
             match &ui.control {
                 Control::Recorder(f) => f.set_value(&value),
-                Control::Text(f) => f.setStringValue(&NSString::from_str(&value)),
+                Control::Text(f) => {
+                    f.setStringValue(&NSString::from_str(&value));
+                    // An empty points alphabet means the hint letters: show them, greyed.
+                    if let What::Setting(row) = &ui.what
+                        && row.table == ["points"]
+                    {
+                        f.setPlaceholderString(Some(&NSString::from_str(&config.hint.alphabet)));
+                    }
+                }
             }
         }
     }
@@ -281,21 +290,26 @@ impl State {
                     )
                 }
                 RowKind::Number => {
-                    match parse_font_size(&value) {
-                        Ok(n) if n == Config::parse(&text).0.hint.font_size => self.refresh(),
+                    let current = current_value(&Config::parse(&text).0, row.table, row.key);
+                    match parse_number(row.table, row.key, &value) {
+                        Ok(n) if Some(n.to_string()) == current => self.refresh(),
                         Ok(n) => self.apply(index, Edit::set_float(row.table, row.key, n)),
                         Err(e) => self.refused(index, &e),
                     }
                     return;
                 }
-                RowKind::Text if value == Config::parse(&text).0.hint.alphabet => {
+                RowKind::Text
+                    if Some(value.trim())
+                        == current_value(&Config::parse(&text).0, row.table, row.key)
+                            .as_deref() =>
+                {
                     return self.refresh();
                 }
                 _ => (row.table, row.key, row.label.to_string(), value),
             },
         };
         match clashes_after(&text, table, key, &value) {
-            Ok(clashes) if clashes.is_empty() => self.apply(index, Edit::set(table, key, &value)),
+            Ok(clashes) if clashes.is_empty() => self.apply(index, edit_for(table, key, &value)),
             Ok(clashes) => self.refused(index, &clash_note(&clashes, &mine)),
             Err(e) => self.refused(index, &e),
         }

@@ -277,6 +277,7 @@ fn hotkey_command(id: u32) -> Option<Command> {
         2 => Some(Command::Scroll),
         3 => Some(Command::Grid),
         4 => Some(Command::Visual),
+        5 => Some(Command::Points { move_only: false }),
         _ => None,
     }
 }
@@ -760,6 +761,24 @@ mod tests {
         );
         // Without our own executable there's nothing to re-exec.
         assert_eq!(on_trusted(0, false), OnTrusted::StartInProcess);
+    }
+
+    #[test]
+    fn every_hotkey_id_runs_its_mode() {
+        let names = vimos_core::Hotkeys::NAMES;
+        let commands: Vec<_> = (1..=names.len() as u32).map(hotkey_command).collect();
+        assert_eq!(
+            commands,
+            [
+                Some(Command::Hint),
+                Some(Command::Scroll),
+                Some(Command::Grid),
+                Some(Command::Visual),
+                Some(Command::Points { move_only: false }),
+            ]
+        );
+        assert_eq!(names[4], "points");
+        assert_eq!(hotkey_command(names.len() as u32 + 1), None);
     }
 
     #[test]

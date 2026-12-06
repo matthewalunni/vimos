@@ -24,8 +24,8 @@ Part of [vim-everywhere](https://github.com/matthewalunni/vim-everywhere).
 
 ## What you get
 
-The hotkeys are built in: `Option-;` hint, `Option-.` scroll, `Option-/` grid and
-`Option-v` visual. Each one is also a command (`vimos hint` and so on). A menu bar icon
+The hotkeys are built in: `Option-;` hint, `Option-'` points, `Option-.` scroll,
+`Option-/` grid and `Option-v` visual. Each one is also a command (`vimos hint` and so on). A menu bar icon
 opens Settings, where you can change any key.
 
 | Command | Does |
@@ -34,7 +34,7 @@ opens Settings, where you can change any key.
 | `vimos scroll` | Scroll mode on the focused pane, shown with a yellow outline. `j`/`k` move one row, `h`/`l` left/right, `d`/`u` half a page, `gg`/`G` to the first/last row, `Tab` next pane, `Esc` or `i` to leave. In lists (Finder, sidebars, tables) every key moves the selection, so they work together; elsewhere `d`/`u`/`gg`/`G` scroll the view. |
 | `/` (in scroll mode) | nvim-like search of what's in view in the pane. Type to outline matches (smartcase: case-insensitive unless you type a capital), `Enter` selects the current match, `n`/`N` go to the next/previous one, `Esc` clears. |
 | `vimos visual` | Selects text with the keyboard, in any terminal or app where dragging selects text. Every word gets a label: type one to start there, or `/` and a few letters, then `Enter`. Extend with `h`/`l`, `w`/`b`/`e`, `0`/`$`, `j`/`k`; `v`/`V` switch between characters and whole lines; `y` copies and exits; `Esc` cancels. Also `v`/`V` in scroll mode, on that pane. |
-| `vimos points` | Labels an even grid of points over the whole display holding the focused window, whatever is under them. Type a label to click there; `Shift` on the last letter right-clicks; `Esc` cancels. `vimos points --move` only moves the pointer. For canvases, images, games and empty spots where hint mode finds nothing. No built-in hotkey yet: bind it in a hotkey tool (see [Using AeroSpace or skhd instead](#using-aerospace-or-skhd-instead)). |
+| `vimos points` | Labels an even grid of points over the whole display holding the focused window, whatever is under them. Type a label to click there; `Shift` on the last letter right-clicks; `Esc` cancels. `vimos points --move` only moves the pointer. For canvases, images, games and empty spots where hint mode finds nothing. The spacing and letters are set on the Points page in Settings. |
 | `vimos grid` | Splits the window 3×3, lettered `q w e` / `a s d` / `z x c`. Each letter zooms into that cell, `Backspace` zooms out, `Space` clicks the centre (`Shift+Space` right-clicks), `Esc` cancels. For canvases, games and anything without labels. |
 
 Hint, points, grid and visual modes close after 10 seconds without a key. A mouse click or switching apps
@@ -98,25 +98,36 @@ Example: `Option-/`, `s`, `Space` clicks the middle of the window.
 ### Points, step by step
 
 Points mode is the one-step version of the grid: every spot gets its label at once, so
-one or two letters click it. Use it on canvases, images, maps, games, or anywhere hint
+two or three letters click it. Use it on canvases, images, maps, games, or anywhere hint
 mode has nothing to label. It works like the hint mode in
 [warpd](https://github.com/rvaiya/warpd).
 
-**1. Open it.** Run `vimos points`, or press the key you bound to it (`Option-'` in the
-examples below). The whole display holding the focused window gets an even grid of
+**1. Open it.** Press your points key (`Option-'` by default, or run `vimos points`).
+The whole display holding the focused window gets an even grid of
 yellow labels, over windows, the desktop and the Dock alike.
 
-**2. Type the label nearest your target.** The labels use your hint alphabet
-(`asdfghjkl` unless you changed it), and the grid is sized so no label is longer than
-two letters. After the first letter only the labels starting with it stay.
+**2. Type the label nearest your target.** The labels use your hint letters
+(`asdfghjkl` unless you changed them) and get only as long as the grid needs: three
+letters at the default spacing on a laptop screen. After each letter only the labels
+starting with what you've typed stay.
 
 **3. The click lands under the label.** Points mode closes and clicks the spot the label
 covered. `Shift` on the last letter right-clicks instead. With `vimos points --move`, the
 pointer only moves there, so you can scroll or drag from that spot.
 
 `Backspace` takes back a letter, `Esc` closes without clicking, and points mode closes by
-itself after 10 seconds without a key. A longer `hint.alphabet` gives a finer grid (26
-letters give about 670 points on a laptop screen; the 9 default letters give about 80).
+itself after 10 seconds without a key.
+
+**Making the grid finer or coarser.** On the Points page in Settings:
+
+- **Spacing** is about how far apart the points are, in screen points (50 by default,
+  at least 30). At 50 a 1440×900 screen gets 29 × 18 = 522 points. Smaller spacing
+  means more points and, past a point, longer labels.
+- **Label letters** are points mode's own letters. Leave it empty to use the hint
+  letters. More letters keep labels short: with 26, the 522 points above need only two
+  letters each, but some of them are off the home row. Hint mode keeps its own letters
+  either way.
+
 For a spot between two labels, use the grid, which zooms in as far as you need.
 
 ### Visual mode, step by step
@@ -244,7 +255,7 @@ git pull && ./scripts/install-macos.sh
 
 **Settings.** Click the vimos icon in the menu bar and choose Settings…, or run
 `vimos settings`. Opening Vimos.app (in `~/Applications`, or from Spotlight) opens
-Settings too, and starts vimos again if it was quit. The sidebar has General, Hint, Scroll, Visual and Grid. General has the
+Settings too, and starts vimos again if it was quit. The sidebar has General, Hint, Points, Scroll, Visual and Grid. General has the
 permission steps. Each mode page has its hotkey and every key of that mode. Click a
 field, then press the new key. A clash shows in red, and Restore defaults puts the
 original keys back. Every key except `Esc` can be changed.
@@ -254,6 +265,7 @@ The defaults:
 | Mode | Hotkey |
 |---|---|
 | Hint | `Option-;` |
+| Points | `Option-'` |
 | Scroll | `Option-.` |
 | Grid | `Option-/` |
 | Visual | `Option-v` |
@@ -271,6 +283,7 @@ hint = "option+;"
 scroll = "option+."
 grid = "option+/"
 visual = "option+v"
+points = "option+'"
 # visual = ""               # no hotkey for visual mode
 # hint = "ctrl+option+h"
 ```
@@ -334,10 +347,11 @@ hint = ""
 scroll = ""
 grid = ""
 visual = ""
+points = ""
 ```
 
-Otherwise one key can run a mode twice. The examples use `Option-;`, `Option-.`, `Option-/`
-and `Option-v`, and add `Option-'` for points mode, which has no built-in hotkey.
+Otherwise one key can run a mode twice. The examples use the default keys: `Option-;`,
+`Option-.`, `Option-/`, `Option-v` and `Option-'`.
 
 **AeroSpace** (`~/.aerospace.toml`, under `[mode.main.binding]`):
 
@@ -379,6 +393,10 @@ after editing it. Keys and hotkeys are covered in [Hotkeys and keys](#hotkeys-an
 [hint]
 alphabet = "asdfghjkl"   # letters used for labels, home row by default
 font_size = 13
+
+[points]
+spacing = 50             # about how far apart the points are (at least 30)
+# alphabet = "asdfghjklqwertyuiop"   # its own letters; unset uses [hint] alphabet
 
 # Per app, keyed by bundle id: "click" sends a real mouse click instead of an
 # accessibility press. Try it for apps where a label does nothing.

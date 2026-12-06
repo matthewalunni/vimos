@@ -470,10 +470,11 @@ fn points_label_an_even_grid_over_the_display_and_click_one() {
     let mut c = controller(Fake::with_buttons(0), "");
     c.command(Command::Points { move_only: false });
     let labels = points_labels(&c);
-    let expected = vimos_core::point_grid(DISPLAY, 9);
+    // Default spacing, 50: 32 × 20 points, which need up to three of the 9 letters.
+    let expected = vimos_core::point_grid(DISPLAY, 50.0);
+    assert_eq!(labels.len(), 32 * 20);
     assert_eq!(labels.len(), expected.len());
-    assert!(labels.len() > 40);
-    assert!(labels.iter().all(|l| (1..=2).contains(&l.len())));
+    assert!(labels.iter().all(|l| (2..=3).contains(&l.len())));
     assert_eq!(log(&c)[1], Rec::Start);
     // The last label is the bottom-right point.
     let last = labels.last().unwrap().clone();
@@ -496,7 +497,7 @@ fn points_label_an_even_grid_over_the_display_and_click_one() {
 
 #[test]
 fn points_shift_right_clicks_and_move_flag_only_moves() {
-    let first = vimos_core::point_grid(DISPLAY, 9)[0].frame;
+    let first = vimos_core::point_grid(DISPLAY, 50.0)[0].frame;
     let (x, y) = (first.x + first.w / 2.0, first.y + first.h / 2.0);
     let label = |c: &Controller<Fake>| points_labels(c)[0].clone();
 
@@ -520,6 +521,27 @@ fn points_shift_right_clicks_and_move_flag_only_moves() {
     }
     assert_eq!(log(&c).last(), Some(&Rec::MoveTo(x, y)));
     assert!(!log(&c).iter().any(|r| matches!(r, Rec::ClickAt(..))));
+}
+
+#[test]
+fn points_spacing_and_letters_come_from_config() {
+    let mut c = controller(
+        Fake::with_buttons(0),
+        "[points]\nspacing = 200\nalphabet = \"qwer\"\n",
+    );
+    c.command(Command::Points { move_only: false });
+    let labels = points_labels(&c);
+    // 1600 / 200 × 1000 / 200 = 8 × 5.
+    assert_eq!(labels.len(), 40);
+    assert!(
+        labels
+            .iter()
+            .all(|l| l.len() <= 3 && l.chars().all(|ch| "qwer".contains(ch)))
+    );
+    // Hint mode keeps its own letters.
+    let mut c = controller(Fake::with_buttons(2), "[points]\nalphabet = \"qwer\"\n");
+    c.command(Command::Hint);
+    assert_eq!(log(&c)[0], Rec::Labels(vec!["a".into(), "s".into()]));
 }
 
 #[test]

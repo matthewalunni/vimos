@@ -8,6 +8,10 @@ use std::path::Path;
 
 const DEFAULT_ALPHABET: &str = "asdfghjkl";
 const DEFAULT_FONT_SIZE: f64 = 13.0;
+/// Points mode: about this far apart (screen points), by default.
+pub const DEFAULT_POINTS_SPACING: f64 = 50.0;
+/// Closer than this, the labels would cover each other and there'd be thousands of them.
+pub const MIN_POINTS_SPACING: f64 = 30.0;
 /// How far `j`/`k`/`h`/`l` scroll in a pane only the wheel moves (`scroll.line`).
 pub const DEFAULT_LINE: f64 = 40.0;
 
@@ -58,6 +62,24 @@ impl Default for HintConfig {
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default)]
+pub struct PointsConfig {
+    /// Label letters for points mode; empty means the hint alphabet.
+    pub alphabet: String,
+    /// About how far apart the points are, in screen points.
+    pub spacing: f64,
+}
+
+impl Default for PointsConfig {
+    fn default() -> Self {
+        PointsConfig {
+            alphabet: String::new(),
+            spacing: DEFAULT_POINTS_SPACING,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
 pub struct ScrollConfig {
     pub line: f64,
 }
@@ -93,6 +115,7 @@ pub struct KeysConfig {
 pub struct Config {
     pub general: GeneralConfig,
     pub hint: HintConfig,
+    pub points: PointsConfig,
     pub scroll: ScrollConfig,
     pub hotkeys: Hotkeys,
     pub keys: KeysConfig,
@@ -109,6 +132,7 @@ type RawTable = HashMap<String, String>;
 struct RawConfig {
     general: GeneralConfig,
     hint: HintConfig,
+    points: PointsConfig,
     scroll: ScrollConfig,
     hotkeys: Option<toml::Value>,
     keys: Option<toml::Value>,
@@ -151,6 +175,7 @@ impl Config {
         let mut config = Config {
             general: raw.general,
             hint: raw.hint,
+            points: raw.points,
             scroll: raw.scroll,
             apps: raw.apps,
             ..Config::default()
@@ -164,6 +189,27 @@ impl Config {
             config.hint.alphabet = DEFAULT_ALPHABET.into();
         } else {
             config.hint.alphabet = alphabet;
+        }
+        if !config.points.alphabet.trim().is_empty() {
+            let alphabet = normalize_alphabet(&config.points.alphabet);
+            if alphabet.chars().count() < 2 {
+                warnings.push(format!(
+                    "points.alphabet {:?} needs at least 2 different letters, using the hint letters",
+                    config.points.alphabet
+                ));
+                config.points.alphabet = String::new();
+            } else {
+                config.points.alphabet = alphabet;
+            }
+        } else {
+            config.points.alphabet = String::new();
+        }
+        let spacing = config.points.spacing;
+        if spacing.is_nan() || spacing.is_infinite() || spacing < MIN_POINTS_SPACING {
+            warnings.push(format!(
+                "points.spacing must be at least {MIN_POINTS_SPACING}, using {DEFAULT_POINTS_SPACING}"
+            ));
+            config.points.spacing = DEFAULT_POINTS_SPACING;
         }
         if !positive(config.hint.font_size) {
             warnings.push(format!(
@@ -238,6 +284,15 @@ impl Config {
 
     pub fn alphabet(&self) -> Vec<char> {
         self.hint.alphabet.chars().collect()
+    }
+
+    /// Points mode's label letters: its own, or the hint alphabet when it has none.
+    pub fn points_alphabet(&self) -> Vec<char> {
+        if self.points.alphabet.is_empty() {
+            self.alphabet()
+        } else {
+            self.points.alphabet.chars().collect()
+        }
     }
 
     /// The configured modifier for `app_id`, else the known default for its terminal.
@@ -477,7 +532,33 @@ mod tests {
         assert_eq!(hk(&c.hotkeys.scroll), "option+.");
         assert_eq!(hk(&c.hotkeys.grid), "option+/");
         assert_eq!(hk(&c.hotkeys.visual), "option+v");
+        assert_eq!(hk(&c.hotkeys.points), "option+'");
         assert!(c.general.menu_bar_icon);
+        assert_eq!(c.points.spacing, DEFAULT_POINTS_SPACING);
+        assert_eq!(c.points_alphabet(), c.alphabet());
+    }
+
+    #[test]
+    fn points_has_its_own_letters_or_falls_back_to_the_hint_ones() {
+        let (c, w) = Config::parse(
+            "[hint]\nalphabet = \"asdf\"\n[points]\nalphabet = \"Q W E R\"\nspacing = 80\n",
+        );
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(c.points_alphabet(), vec!['q', 'w', 'e', 'r']);
+        assert_eq!(c.alphabet(), vec!['a', 's', 'd', 'f']);
+        assert_eq!(c.points.spacing, 80.0);
+        let (c, w) = Config::parse("[hint]\nalphabet = \"asdf\"\n[points]\nalphabet = \"\"\n");
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(c.points_alphabet(), vec!['a', 's', 'd', 'f']);
+    }
+
+    #[test]
+    fn bad_points_settings_warn_and_fall_back() {
+        let (c, w) = Config::parse("[points]\nalphabet = \"qq\"\nspacing = 10\n");
+        assert_eq!(c.points_alphabet(), c.alphabet());
+        assert_eq!(c.points.spacing, DEFAULT_POINTS_SPACING);
+        assert!(w.iter().any(|w| w.starts_with("points.alphabet")), "{w:?}");
+        assert!(w.iter().any(|w| w.starts_with("points.spacing")), "{w:?}");
     }
     #[test]
     fn remapped_key_is_used() {

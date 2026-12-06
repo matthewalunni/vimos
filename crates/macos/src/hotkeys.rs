@@ -1,7 +1,7 @@
 //! Global hotkeys through Carbon `RegisterEventHotKey`. Main thread only: Carbon delivers
 //! `kEventHotKeyPressed` to the application event target from the main run loop.
 //!
-//! Ids: 1 = hint, 2 = scroll, 3 = grid, 4 = visual (the order of `Hotkeys::NAMES`).
+//! Ids: 1 = hint, 2 = scroll, 3 = grid, 4 = visual, 5 = points (the order of `Hotkeys::NAMES`).
 use crate::keys::code_for_char;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -334,13 +334,13 @@ mod tests {
     }
 
     #[test]
-    fn hotkey_list_numbers_hint_scroll_grid_visual() {
+    fn hotkey_list_numbers_hint_scroll_grid_visual_points() {
         let hk = Hotkeys {
             scroll: None,
             ..Hotkeys::default()
         };
         let ids: Vec<u32> = hotkey_list(&hk).iter().map(|&(id, _)| id).collect();
-        assert_eq!(ids, vec![1, 3, 4]);
+        assert_eq!(ids, vec![1, 3, 4, 5]);
         assert_eq!(hotkey_list(&hk)[0].1, h("option+;"));
     }
 

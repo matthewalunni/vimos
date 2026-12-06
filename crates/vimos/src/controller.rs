@@ -335,24 +335,26 @@ impl<P: Platform> Controller<P> {
             visible(found, window.frame),
             DEFAULT_MERGE_IOU,
         ));
-        self.start_labels(elements, Target::Window(window))
+        let alphabet = self.config.alphabet();
+        self.start_labels(elements, &alphabet, Target::Window(window))
     }
 
     fn start_points(&mut self, move_only: bool) -> vimos_platform::Result<()> {
         let window = self.platform.focused_window()?;
         let display = self.platform.display_frame(&window)?;
-        let alphabet = self.config.alphabet();
-        let points = point_grid(display, alphabet.len());
-        self.start_labels(points, Target::Points { move_only })
+        let points = point_grid(display, self.config.points.spacing);
+        let alphabet = self.config.points_alphabet();
+        self.start_labels(points, &alphabet, Target::Points { move_only })
     }
 
     /// Hint mode over `elements`: draws their labels and takes the keyboard.
     fn start_labels(
         &mut self,
         elements: Vec<Element>,
+        alphabet: &[char],
         target: Target,
     ) -> vimos_platform::Result<()> {
-        let (mode, outcome) = HintMode::new(&elements, &self.config.alphabet());
+        let (mode, outcome) = HintMode::new(&elements, alphabet);
         if outcome == HintOutcome::Cancel {
             return Ok(());
         }

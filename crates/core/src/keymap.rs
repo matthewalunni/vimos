@@ -200,10 +200,12 @@ pub struct Hotkeys {
     pub scroll: Option<Hotkey>,
     pub grid: Option<Hotkey>,
     pub visual: Option<Hotkey>,
+    pub points: Option<Hotkey>,
 }
 
 impl Hotkeys {
-    pub const NAMES: [&'static str; 4] = ["hint", "scroll", "grid", "visual"];
+    /// In registration-id order: a hotkey's id is its index here plus one.
+    pub const NAMES: [&'static str; 5] = ["hint", "scroll", "grid", "visual", "points"];
 
     pub fn get(&self, name: &str) -> Option<Hotkey> {
         match name {
@@ -211,6 +213,7 @@ impl Hotkeys {
             "scroll" => self.scroll,
             "grid" => self.grid,
             "visual" => self.visual,
+            "points" => self.points,
             _ => None,
         }
     }
@@ -221,6 +224,7 @@ impl Hotkeys {
             "scroll" => self.scroll = h,
             "grid" => self.grid = h,
             "visual" => self.visual = h,
+            "points" => self.points = h,
             _ => {}
         }
     }
@@ -234,6 +238,7 @@ impl Default for Hotkeys {
             scroll: p("option+."),
             grid: p("option+/"),
             visual: p("option+v"),
+            points: p("option+'"),
         }
     }
 }
