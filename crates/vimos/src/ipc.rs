@@ -4,20 +4,32 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
-pub fn socket_path() -> PathBuf {
+fn cache_dir() -> PathBuf {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/tmp"));
-    home.join("Library/Caches/vimos/vimos.sock")
+    home.join("Library/Caches/vimos")
+}
+
+pub fn socket_path() -> PathBuf {
+    cache_dir().join("vimos.sock")
+}
+
+/// Problems the running daemon reports to `vimos doctor`, one per line (absent = none).
+pub fn status_path() -> PathBuf {
+    cache_dir().join("status")
 }
 
 pub fn parse_command(line: &str) -> Option<Command> {
     match line.trim() {
         "hint" => Some(Command::Hint),
+        "points" => Some(Command::Points { move_only: false }),
+        "points --move" => Some(Command::Points { move_only: true }),
         "scroll" => Some(Command::Scroll),
         "reload" => Some(Command::Reload),
         "grid" => Some(Command::Grid),
         "visual" => Some(Command::Visual),
+        "settings" => Some(Command::Settings),
         _ => None,
     }
 }
@@ -76,6 +88,24 @@ mod tests {
         assert_eq!(parse_command("reload"), Some(Command::Reload));
         assert_eq!(parse_command("grid"), Some(Command::Grid));
         assert_eq!(parse_command("visual"), Some(Command::Visual));
+    }
+
+    #[test]
+    fn parse_accepts_points_and_its_move_flag() {
+        assert_eq!(
+            parse_command("points\n"),
+            Some(Command::Points { move_only: false })
+        );
+        assert_eq!(
+            parse_command("points --move\n"),
+            Some(Command::Points { move_only: true })
+        );
+        assert_eq!(parse_command("points --fly"), None);
+    }
+
+    #[test]
+    fn parse_accepts_settings() {
+        assert_eq!(parse_command("settings"), Some(Command::Settings));
     }
 
     #[test]

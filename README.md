@@ -2,10 +2,11 @@
 
 # vimos
 
-Keyboard hints for every macOS app. Press a key and every clickable thing in the focused
+Keyboard hints for every macOS app. Press a key (the hotkeys are built in) and every clickable thing in the focused
 window gets a short label: type the label to click it. A scroll mode moves through lists
 with `j`/`k`, `/` searches what's in a pane like nvim, a 3×3 grid can click anywhere,
-even where apps expose nothing to click, and visual mode selects and copies text with vim
+even where apps expose nothing to click, points mode labels an even grid over the
+whole screen, and visual mode selects and copies text with vim
 keys in any terminal.
 
 It works the way Vimium works in a browser, but for Finder, Messages, Slack, Discord,
@@ -23,20 +24,24 @@ Part of [vim-everywhere](https://github.com/matthewalunni/vim-everywhere).
 
 ## What you get
 
+The hotkeys are built in: `Option-;` hint, `Option-'` points, `Option-.` scroll,
+`Option-/` grid and `Option-v` visual. Each one is also a command (`vimos hint` and so on). A menu bar icon
+opens Settings, where you can change any key.
+
 | Command | Does |
 |---|---|
 | `vimos hint` | Labels everything clickable in the focused window. Type a label to click it (the letters you've typed dim). `Shift` on the last letter right-clicks. `Esc`, or running `vimos hint` again, cancels. |
 | `vimos scroll` | Scroll mode on the focused pane, shown with a yellow outline. `j`/`k` move one row, `h`/`l` left/right, `d`/`u` half a page, `gg`/`G` to the first/last row, `Tab` next pane, `Esc` or `i` to leave. In lists (Finder, sidebars, tables) every key moves the selection, so they work together; elsewhere `d`/`u`/`gg`/`G` scroll the view. |
 | `/` (in scroll mode) | nvim-like search of what's in view in the pane. Type to outline matches (smartcase: case-insensitive unless you type a capital), `Enter` selects the current match, `n`/`N` go to the next/previous one, `Esc` clears. |
 | `vimos visual` | Selects text with the keyboard, in any terminal or app where dragging selects text. Every word gets a label: type one to start there, or `/` and a few letters, then `Enter`. Extend with `h`/`l`, `w`/`b`/`e`, `0`/`$`, `j`/`k`; `v`/`V` switch between characters and whole lines; `y` copies and exits; `Esc` cancels. Also `v`/`V` in scroll mode, on that pane. |
+| `vimos points` | Labels an even grid of points over the whole display holding the focused window, whatever is under them. Type a label to click there; `Shift` on the last letter right-clicks; `Esc` cancels. `vimos points --move` only moves the pointer. For canvases, images, games and empty spots where hint mode finds nothing. The spacing and letters are set on the Points page in Settings. |
 | `vimos grid` | Splits the window 3×3, lettered `q w e` / `a s d` / `z x c`. Each letter zooms into that cell, `Backspace` zooms out, `Space` clicks the centre (`Shift+Space` right-clicks), `Esc` cancels. For canvases, games and anything without labels. |
 
-Hint, grid and visual modes close after 10 seconds without a key. A mouse click or switching apps
+Hint, points, grid and visual modes close after 10 seconds without a key. A mouse click or switching apps
 ends any mode. While a mode is open, vimos takes every plain key, but key combos with
 `Cmd`, `Ctrl` or `Option` still reach the app, so your window manager keys keep working.
 
-vimos has **no hotkeys of its own**: you bind those four commands to keys with whatever
-you already use (see [Hotkeys](#hotkeys)).
+Every key in the tables below can be changed, except `Esc` (see [Hotkeys and keys](#hotkeys-and-keys)).
 
 ### The grid, step by step
 
@@ -53,7 +58,7 @@ a s d   →    left        middle    right
 z x c        bottom-left  bottom   bottom-right
 ```
 
-**1. Open the grid.** Press your grid key (`Option-/` in the examples here, or run
+**1. Open the grid.** Press your grid key (`Option-/` by default, or run
 `vimos grid`). The focused window splits into 9 cells.
 
 <img src="docs/images/grid-1.png" alt="A TextEdit window split into a 3 by 3 grid with yellow lines, each cell labelled Q W E, A S D, Z X C" width="600">
@@ -82,18 +87,56 @@ While the grid is open:
 | `Backspace` | Zoom back out one level |
 | `Esc` | Close the grid without clicking |
 
+Every key here except `Esc` can be changed in Settings.
+
 The cell labels are drawn as capitals, but you type them lowercase. When cells get too
 small to split (under 6 points), more letters are ignored; press `Space`. The grid also
 closes by itself after 10 seconds without a key.
 
 Example: `Option-/`, `s`, `Space` clicks the middle of the window.
 
+### Points, step by step
+
+Points mode is the one-step version of the grid: every spot gets its label at once, so
+two or three letters click it. Use it on canvases, images, maps, games, or anywhere hint
+mode has nothing to label. It works like the hint mode in
+[warpd](https://github.com/rvaiya/warpd).
+
+**1. Open it.** Press your points key (`Option-'` by default, or run `vimos points`).
+The whole display holding the focused window gets an even grid of
+yellow labels, over windows, the desktop and the Dock alike.
+
+**2. Type the label nearest your target.** The labels use your hint letters
+(`asdfghjkl` unless you changed them) and get only as long as the grid needs: three
+letters at the default spacing on a laptop screen, four on a large external display
+unless you add letters or widen the spacing. After each letter only the labels
+starting with what you've typed stay.
+
+**3. The click lands under the label.** Points mode closes and clicks the spot the label
+covered. `Shift` on the last letter right-clicks instead. With `vimos points --move`, the
+pointer only moves there, so you can scroll or drag from that spot.
+
+`Backspace` takes back a letter, `Esc` closes without clicking, and points mode closes by
+itself after 10 seconds without a key.
+
+**Making the grid finer or coarser.** On the Points page in Settings:
+
+- **Spacing** is about how far apart the points are, in screen points (50 by default,
+  at least 40). At 50 a 1440×900 screen gets 29 × 18 = 522 points. Smaller spacing
+  means more points and, past a point, longer labels.
+- **Label letters** are points mode's own letters. Leave it empty to use the hint
+  letters. More letters keep labels short: with 26, the 522 points above need only two
+  letters each, but some of them are off the home row. Hint mode keeps its own letters
+  either way.
+
+For a spot between two labels, use the grid, which zooms in as far as you need.
+
 ### Visual mode, step by step
 
 Use visual mode to copy text from a terminal (Ghostty, Herdr, Terminal, iTerm2, kitty,
 WezTerm) or anywhere a mouse drag selects text, without touching the mouse.
 
-**1. Open it.** Press your visual key (`Option-v` in the examples here, or run
+**1. Open it.** Press your visual key (`Option-v` by default, or run
 `vimos visual`). After about half a second, every word in the focused window gets a
 yellow label. From scroll mode, `v` does the same on the outlined pane.
 
@@ -121,6 +164,8 @@ While visual mode is open:
 | `y` | Copy and close |
 | `Esc` | Close without copying |
 
+Every key here except `Esc` can be changed in Settings.
+
 To select whole lines, press `V` after picking the start. In scroll mode, `V` opens visual
 mode straight in whole-line selection.
 
@@ -141,7 +186,6 @@ cancelled" if the text is gone.
 - [Rust](https://rustup.rs) (stable). With Homebrew: `brew install rustup && rustup default stable`.
   Homebrew's rustup isn't on your `PATH` by default; add `$(brew --prefix rustup)/bin`.
 - Xcode Command Line Tools, for `codesign`: `xcode-select --install`.
-- A hotkey tool: [AeroSpace](https://github.com/nikitabobko/AeroSpace), [skhd](https://github.com/koekeishiya/skhd), [Hammerspoon](https://www.hammerspoon.org), Karabiner-Elements or similar.
 
 ## Install
 
@@ -179,9 +223,9 @@ vimos doctor
 
 Make sure `~/.local/bin` is on your `PATH`.
 
-**3. Bind the keys.** vimos has no hotkeys of its own. Bind `vimos hint`, `vimos scroll`
-and `vimos grid` in your hotkey tool (see [Hotkeys](#hotkeys)). After that, press a key
-in any app.
+**3. Press `Option-;`.** Labels appear on the focused window. Change any key in Settings
+(menu bar icon → Settings…, or `vimos settings`). Settings opens by itself the first
+time vimos starts, with the permission steps. See [Hotkeys and keys](#hotkeys-and-keys).
 
 ### Signing: with or without an Apple developer certificate
 
@@ -208,10 +252,107 @@ To use a different certificate, set `VIMOS_SIGN_IDENTITY` to its name as shown b
 git pull && ./scripts/install-macos.sh
 ```
 
-## Hotkeys
+## Hotkeys and keys
 
-Bind `vimos hint`, `vimos scroll`, `vimos grid` and `vimos visual` to keys. The examples use
-`Option-;`, `Option-.`, `Option-/` and `Option-v`.
+**Settings.** Click the vimos icon in the menu bar and choose Settings…, or run
+`vimos settings`. Opening Vimos.app (in `~/Applications`, or from Spotlight) opens
+Settings too, and starts vimos again if it was quit. The sidebar has General, Hint, Points, Scroll, Visual and Grid. General has the
+permission steps. Each mode page has its hotkey and every key of that mode. Click a
+field, then press the new key. A clash shows in red, and Restore defaults puts the
+original keys back. Every key except `Esc` can be changed.
+
+The defaults:
+
+| Mode | Hotkey |
+|---|---|
+| Hint | `Option-;` |
+| Points | `Option-'` |
+| Scroll | `Option-.` |
+| Grid | `Option-/` |
+| Visual | `Option-v` |
+
+**The config file.** Settings writes `~/.config/vimos/config.toml`; you can edit it by hand
+too, then run `vimos reload`. Hotkeys go in `[hotkeys]`. Write modifiers (`ctrl`, `option`,
+`shift`, `cmd`) joined with `+`, then the key. An empty string turns that hotkey off.
+
+```toml
+[general]
+menu_bar_icon = true        # false hides the menu bar icon; `vimos settings` still works
+
+[hotkeys]
+hint = "option+;"
+scroll = "option+."
+grid = "option+/"
+visual = "option+v"
+points = "option+'"
+# visual = ""               # no hotkey for visual mode
+# hint = "ctrl+option+h"
+```
+
+Keys inside a mode go in `[keys.scroll]`, `[keys.visual]` and `[keys.grid]`, as
+`action = "key"`. A key is one character (`j`, `G`, `$`), a name (`tab`, `space`,
+`backspace`, `enter`), or two keys with a space between for a sequence (`"g g"`). Any
+action you leave out keeps its default.
+
+```toml
+[keys.scroll]
+down = "j"
+up = "k"
+left = "h"
+right = "l"
+half_down = "d"
+half_up = "u"
+top = "g g"
+bottom = "G"
+next_pane = "tab"
+search = "/"
+visual = "v"
+visual_line = "V"
+exit = "i"
+search_next = "n"
+search_prev = "N"
+
+[keys.visual]
+left = "h"
+right = "l"
+word_next = "w"
+word_prev = "b"
+word_end = "e"
+line_start = "0"
+line_end = "$"
+down = "j"
+up = "k"
+charwise = "v"
+linewise = "V"
+copy = "y"
+search = "/"
+
+[keys.grid]
+click = "space"
+zoom_out = "backspace"
+cells = "qweasdzxc"   # nine different letters, top-left to bottom-right
+```
+
+A clash, or a value vimos can't read, shows in `vimos doctor` and falls back to the
+defaults.
+
+### Using AeroSpace or skhd instead
+
+If you'd rather keep your hotkeys in a tool you already use, turn off the built-in one
+and bind the command there. For each mode you bind this way, clear its hotkey in
+Settings or set it to `""`:
+
+```toml
+[hotkeys]
+hint = ""
+scroll = ""
+grid = ""
+visual = ""
+points = ""
+```
+
+Otherwise one key can run a mode twice. The examples use the default keys: `Option-;`,
+`Option-.`, `Option-/`, `Option-v` and `Option-'`.
 
 **AeroSpace** (`~/.aerospace.toml`, under `[mode.main.binding]`):
 
@@ -220,6 +361,7 @@ alt-semicolon = 'exec-and-forget ~/.local/bin/vimos hint'
 alt-period = 'exec-and-forget ~/.local/bin/vimos scroll'
 alt-slash = 'exec-and-forget ~/.local/bin/vimos grid'
 alt-v = 'exec-and-forget ~/.local/bin/vimos visual'
+alt-quote = 'exec-and-forget ~/.local/bin/vimos points'
 ```
 
 **skhd** (`~/.skhdrc`):
@@ -229,13 +371,14 @@ alt - 0x29 : ~/.local/bin/vimos hint
 alt - 0x2F : ~/.local/bin/vimos scroll
 alt - 0x2C : ~/.local/bin/vimos grid
 alt - v : ~/.local/bin/vimos visual
+alt - 0x27 : ~/.local/bin/vimos points
 ```
 
 **Hammerspoon** (`~/.hammerspoon/init.lua`):
 
 ```lua
 local vimos = os.getenv("HOME") .. "/.local/bin/vimos"
-for key, cmd in pairs({ [";"] = "hint", ["."] = "scroll", ["/"] = "grid", v = "visual" }) do
+for key, cmd in pairs({ [";"] = "hint", ["."] = "scroll", ["/"] = "grid", v = "visual", ["'"] = "points" }) do
   hs.hotkey.bind({ "alt" }, key, function() hs.task.new(vimos, nil, { cmd }):start() end)
 end
 ```
@@ -244,12 +387,17 @@ Each command returns in a few milliseconds: it only tells the running daemon wha
 
 ## Config
 
-Optional. Create `~/.config/vimos/config.toml`, then run `vimos reload`:
+Optional. Settings and hand edits both use `~/.config/vimos/config.toml`; run `vimos reload`
+after editing it. Keys and hotkeys are covered in [Hotkeys and keys](#hotkeys-and-keys). The rest:
 
 ```toml
 [hint]
 alphabet = "asdfghjkl"   # letters used for labels, home row by default
 font_size = 13
+
+[points]
+spacing = 50             # about how far apart the points are (at least 40)
+# alphabet = "asdfghjklqwertyuiop"   # its own letters; unset uses [hint] alphabet
 
 # Per app, keyed by bundle id: "click" sends a real mouse click instead of an
 # accessibility press. Try it for apps where a label does nothing.
@@ -270,8 +418,17 @@ A missing or broken config falls back to defaults; `vimos doctor` shows any warn
 
 - **Nothing happens when I press the key.** Run `vimos doctor`. If the daemon isn't
   running, check `~/Library/Logs/vimos.log`: it says when it's waiting for Accessibility
-  permission. Then check that your hotkey tool runs `~/.local/bin/vimos hint`; try the
-  command in a terminal.
+  permission. Then try `vimos hint` in a terminal. If that works, the hotkey is the
+  problem: check it in Settings.
+- **vimos was quit, or the menu bar icon is hidden.** Open Vimos.app: it starts vimos
+  again and opens Settings.
+- **"In use by another app" in Settings, or in `vimos doctor`.** Another app already holds
+  that hotkey, and macOS won't give it to vimos. Pick another key in Settings, or free it
+  in the other app.
+- **A key opens a mode and it closes at once.** The same key is probably also bound in
+  a hotkey tool (AeroSpace, skhd, Hammerspoon), so both run and the second press cancels
+  the first. Remove the binding there, or clear the vimos hotkey (see
+  [Using AeroSpace or skhd instead](#using-aerospace-or-skhd-instead)).
 - **An app shows no labels, or a label does nothing.** See what vimos can find there:
   `vimos dump --pid $(pgrep -x AppName)`. If elements are listed but clicking does
   nothing, add `prefer = "click"` for that app (see [Config](#config)). Some apps expose
@@ -331,7 +488,7 @@ Then remove Vimos from System Settings → Privacy & Security → Accessibility.
 ## How it works
 
 A small background process (`vimos daemon`, started by the LaunchAgent) owns the Accessibility
-permission. The `vimos hint|scroll|grid|visual` commands send one line to it over a Unix socket.
+permission. The `vimos hint|points|scroll|grid|visual` commands, and the built-in hotkeys, send one line to it over a Unix socket.
 To label a window it walks that window's accessibility tree, keeps what can be pressed and
 is visible, and draws labels on a transparent, click-through panel that never takes
 focus. While a mode is open, an event tap takes plain key presses and hands them to the

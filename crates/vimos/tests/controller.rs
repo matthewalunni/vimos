@@ -25,6 +25,8 @@ enum Rec {
     Reveal(u64),
     Grid(Rect, usize),
     ClickAt(f64, f64, bool),
+    MoveTo(f64, f64),
+    Display(Option<Rect>),
     Mouse(Vec<MouseStep>, SelectModifier),
     Copy,
 }
@@ -36,12 +38,22 @@ const WIN: Rect = Rect {
     h: 800.,
 };
 
+/// The display holding `WIN`: larger, and not at the origin.
+const DISPLAY: Rect = Rect {
+    x: -200.,
+    y: 0.,
+    w: 1600.,
+    h: 1000.,
+};
+
 #[derive(Default)]
 struct Fake {
     log: RefCell<Vec<Rec>>,
     elements: Vec<Element>,
     areas: Vec<ScrollArea>,
     focused: Option<Rect>,
+    /// No focused window (an empty desktop).
+    no_window: bool,
 }
 
 impl Fake {
@@ -109,6 +121,9 @@ impl KeyCapture for Fake {
 
 impl Platform for Fake {
     fn focused_window(&self) -> Result<WindowInfo> {
+        if self.no_window {
+            return Err(PlatformError::NoFocusedWindow);
+        }
         Ok(WindowInfo {
             app_id: "com.tinyspeck.slackmacgap".into(),
             frame: WIN,
@@ -168,8 +183,16 @@ impl Platform for Fake {
             h: 20.,
         }))
     }
+    fn display_frame(&self, near: Option<Rect>) -> Result<Rect> {
+        self.rec(Rec::Display(near));
+        Ok(DISPLAY)
+    }
     fn click_at(&self, x: f64, y: f64, right: bool) -> Result<()> {
         self.rec(Rec::ClickAt(x, y, right));
+        Ok(())
+    }
+    fn move_pointer(&self, x: f64, y: f64) -> Result<()> {
+        self.rec(Rec::MoveTo(x, y));
         Ok(())
     }
     fn mouse(&self, steps: &[MouseStep], modifier: SelectModifier) -> Result<()> {
@@ -439,6 +462,129 @@ fn grid_click_releases_keys_before_clicking() {
         l[l.len() - 3..],
         [Rec::Stop, Rec::Hide, Rec::ClickAt(500., 400., false)]
     );
+}
+
+/// The labels points mode drew when it started.
+fn points_labels(c: &Controller<Fake>) -> Vec<String> {
+    log(c)
+        .into_iter()
+        .find_map(|r| match r {
+            Rec::Labels(l) => Some(l),
+            _ => None,
+        })
+        .expect("points mode drew labels")
+}
+
+#[test]
+fn points_use_the_window_display_or_the_pointer_one_without_a_window() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Points { move_only: false });
+    assert_eq!(log(&c)[0], Rec::Display(Some(WIN)));
+    let mut c = controller(
+        Fake {
+            no_window: true,
+            ..Fake::default()
+        },
+        "",
+    );
+    c.command(Command::Points { move_only: false });
+    assert_eq!(log(&c)[0], Rec::Display(None));
+    assert!(c.is_active());
+    assert_eq!(points_labels(&c).len(), 32 * 20);
+}
+
+#[test]
+fn points_label_an_even_grid_over_the_display_and_click_one() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Points { move_only: false });
+    let labels = points_labels(&c);
+    // Default spacing, 50: 32 × 20 points, which need up to three of the 9 letters.
+    let expected = vimos_core::point_grid(DISPLAY, 50.0);
+    assert_eq!(labels.len(), 32 * 20);
+    assert_eq!(labels.len(), expected.len());
+    assert!(labels.iter().all(|l| (2..=3).contains(&l.len())));
+    assert_eq!(log(&c)[2], Rec::Start);
+    // The last label is the bottom-right point.
+    let last = labels.last().unwrap().clone();
+    for ch_ in last.chars() {
+        c.on_event(ch(ch_));
+    }
+    let f = expected.last().unwrap().frame;
+    let l = log(&c);
+    assert_eq!(
+        l[l.len() - 3..],
+        [
+            Rec::Stop,
+            Rec::Hide,
+            Rec::ClickAt(f.x + f.w / 2.0, f.y + f.h / 2.0, false)
+        ]
+    );
+    assert!(f.x + f.w / 2.0 > WIN.w, "points reach past the window");
+    assert!(!c.is_active());
+}
+
+#[test]
+fn points_shift_right_clicks_and_move_flag_only_moves() {
+    let first = vimos_core::point_grid(DISPLAY, 50.0)[0].frame;
+    let (x, y) = (first.x + first.w / 2.0, first.y + first.h / 2.0);
+    let label = |c: &Controller<Fake>| points_labels(c)[0].clone();
+
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Points { move_only: false });
+    let l = label(&c);
+    let (head, last) = l.split_at(l.len() - 1);
+    for ch_ in head.chars() {
+        c.on_event(ch(ch_));
+    }
+    c.on_event(CaptureEvent::Key(Key::Char {
+        c: last.chars().next().unwrap().to_ascii_uppercase(),
+        shift: true,
+    }));
+    assert_eq!(log(&c).last(), Some(&Rec::ClickAt(x, y, true)));
+
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Points { move_only: true });
+    for ch_ in label(&c).chars() {
+        c.on_event(ch(ch_));
+    }
+    assert_eq!(log(&c).last(), Some(&Rec::MoveTo(x, y)));
+    assert!(!log(&c).iter().any(|r| matches!(r, Rec::ClickAt(..))));
+}
+
+#[test]
+fn points_spacing_and_letters_come_from_config() {
+    let mut c = controller(
+        Fake::with_buttons(0),
+        "[points]\nspacing = 200\nalphabet = \"qwer\"\n",
+    );
+    c.command(Command::Points { move_only: false });
+    let labels = points_labels(&c);
+    // 1600 / 200 × 1000 / 200 = 8 × 5.
+    assert_eq!(labels.len(), 40);
+    assert!(
+        labels
+            .iter()
+            .all(|l| l.len() <= 3 && l.chars().all(|ch| "qwer".contains(ch)))
+    );
+    // Hint mode keeps its own letters.
+    let mut c = controller(Fake::with_buttons(2), "[points]\nalphabet = \"qwer\"\n");
+    c.command(Command::Hint);
+    assert_eq!(log(&c)[0], Rec::Labels(vec!["a".into(), "s".into()]));
+}
+
+#[test]
+fn points_esc_cancels_and_idle_timer_applies() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Points { move_only: false });
+    c.on_event(CaptureEvent::Key(Key::Esc));
+    assert!(!c.is_active());
+    assert!(!log(&c).iter().any(|r| matches!(r, Rec::ClickAt(..))));
+
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Points { move_only: false });
+    let g = c.hint_idle_generation().expect("points has an idle timer");
+    c.on_idle(g);
+    assert!(!c.is_active());
 }
 
 #[test]
@@ -960,4 +1106,27 @@ fn esc_while_loading_ends() {
     c.command(Command::Visual);
     c.on_event(CaptureEvent::Key(Key::Esc));
     assert_eq!(log(&c), vec![Rec::Start, Rec::Stop, Rec::Hide]);
+}
+
+#[test]
+fn remapped_search_next_moves_to_next_match() {
+    let mut c = controller(
+        Fake::with_buttons(0),
+        "[keys.scroll]\nsearch_next = \"m\"\nsearch_prev = \"p\"\n",
+    );
+    c.command(Command::Scroll);
+    for k in ['/', 'd', 'o'] {
+        c.on_event(ch(k));
+    }
+    c.on_event(CaptureEvent::Key(Key::Enter));
+    c.on_event(ch('m'));
+    assert!(log(&c).contains(&Rec::Reveal(2)));
+    let before = log(&c).len();
+    c.on_event(ch('n'));
+    assert!(
+        log(&c)[before..]
+            .iter()
+            .all(|r| matches!(r, Rec::Outline(_))),
+        "n no longer searches"
+    );
 }

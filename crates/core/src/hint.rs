@@ -1,4 +1,5 @@
 use crate::{Element, ElementId, Key, Role, assign_labels};
+use std::collections::HashMap;
 use std::time::Duration;
 
 /// Hint mode gives up after this long with no key press, so the keyboard can't get stuck.
@@ -36,14 +37,10 @@ pub struct HintMode {
 impl HintMode {
     pub fn new(elements: &[Element], alphabet: &[char]) -> (HintMode, HintOutcome) {
         let labels = assign_labels(elements, alphabet);
+        let role_of: HashMap<ElementId, Role> = elements.iter().map(|e| (e.id, e.role)).collect();
         let roles = labels
             .iter()
-            .map(|(_, id)| {
-                elements
-                    .iter()
-                    .find(|e| e.id == *id)
-                    .map_or(Role::Other, |e| e.role)
-            })
+            .map(|(_, id)| role_of.get(id).copied().unwrap_or(Role::Other))
             .collect();
         let done = labels.is_empty();
         let mode = HintMode {

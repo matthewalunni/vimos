@@ -1,21 +1,29 @@
 //! Drives hint and scroll modes through a `Platform`. OS-independent and unit-tested
 //! against a fake backend; the daemon owns one and feeds it commands and capture events.
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use vimos_core::{
-    Config, DEFAULT_MERGE_IOU, Element, ElementId, GridMode, GridOutcome, HintMode, HintOutcome,
-    Key, MouseStep, OcrLine, Rect, ScrollArea, ScrollAreaId, ScrollMode, ScrollOutcome, Search,
-    SearchOutcome, TextGrid, VisualMode, VisualOutcome, area_containing, collapse_rows,
-    merge_overlapping, visible,
+    Action, Config, DEFAULT_MERGE_IOU, Element, ElementId, GridMode, GridOutcome, HintMode,
+    HintOutcome, Key, MouseStep, OcrLine, Rect, ScrollAction, ScrollArea, ScrollAreaId, ScrollMode,
+    ScrollOutcome, Search, SearchOutcome, TextGrid, VisualMode, VisualOutcome, area_containing,
+    collapse_rows, key_matches, merge_overlapping, point_grid, visible,
 };
 use vimos_platform::{CaptureEvent, Platform, PlatformError, WindowInfo};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Hint,
+    /// Labels on an even grid of points over the display (warpd's hint mode).
+    /// `move_only` moves the pointer there instead of clicking.
+    Points {
+        move_only: bool,
+    },
     Scroll,
     Grid,
     Visual,
     Reload,
+    /// Open the Settings window: handled by the daemon, never reaches the controller.
+    Settings,
 }
 
 /// Visual mode wants the text in `area` read (capture + OCR, off the main thread) after
@@ -36,10 +44,11 @@ pub type EventSink = Arc<dyn Fn(CaptureEvent) + Send + Sync>;
 
 enum Mode {
     Idle,
+    /// Hint and points modes: labels on `elements`, which are real ones or grid points.
     Hint {
         mode: HintMode,
-        window: WindowInfo,
         elements: Vec<Element>,
+        target: Target,
     },
     Scroll {
         mode: ScrollMode,
@@ -51,6 +60,15 @@ enum Mode {
         mode: GridMode,
     },
     Visual(Box<Visual>),
+}
+
+/// What typing a label acts on.
+#[derive(Clone)]
+enum Target {
+    /// Real elements of `window`, pressed through the platform.
+    Window(WindowInfo),
+    /// Grid points: click (or only move the pointer to) the centre of the label's frame.
+    Points { move_only: bool },
 }
 
 struct Visual {
@@ -96,6 +114,10 @@ impl<P: Platform> Controller<P> {
         &self.platform
     }
 
+    pub fn platform_mut(&mut self) -> &mut P {
+        &mut self.platform
+    }
+
     pub fn set_config(&mut self, config: Config) {
         self.config = config;
     }
@@ -122,10 +144,11 @@ impl<P: Platform> Controller<P> {
         }
         let result = match command {
             Command::Hint => self.start_hint(),
+            Command::Points { move_only } => self.start_points(move_only),
             Command::Scroll => self.start_scroll(),
             Command::Grid => self.start_grid(),
             Command::Visual => self.start_visual(None, false),
-            Command::Reload => Ok(()),
+            Command::Reload | Command::Settings => Ok(()),
         };
         if let Err(e) = result {
             eprintln!("vimos: {e}");
@@ -166,19 +189,20 @@ impl<P: Platform> Controller<P> {
                         self.apply_search(outcome);
                     }
                     Some(s) => match key {
-                        Key::Char {
-                            c: 'n',
-                            shift: false,
-                        } => {
+                        k if key_matches(
+                            self.config.keys.scroll.get(ScrollAction::SearchNext).first,
+                            k,
+                        ) =>
+                        {
                             if let Some(o) = s.next_match() {
                                 self.apply_search(o);
                             }
                         }
-                        Key::Char { c: 'N', .. }
-                        | Key::Char {
-                            c: 'n',
-                            shift: true,
-                        } => {
+                        k if key_matches(
+                            self.config.keys.scroll.get(ScrollAction::SearchPrev).first,
+                            k,
+                        ) =>
+                        {
                             if let Some(o) = s.prev_match() {
                                 self.apply_search(o);
                             }
@@ -219,15 +243,7 @@ impl<P: Platform> Controller<P> {
                     return;
                 }
                 let Some(mode) = v.mode.as_mut() else { return };
-                if mode.held().is_some()
-                    && matches!(
-                        key,
-                        Key::Char {
-                            c: 'y',
-                            shift: false
-                        }
-                    )
-                {
+                if mode.held().is_some() && key_matches(mode.copy_key(), key) {
                     // The drag points come from a read that may be a line behind by now:
                     // copy only after a fresh one has been applied.
                     v.yank_pending = true;
@@ -292,7 +308,12 @@ impl<P: Platform> Controller<P> {
         let outcome = match v.mode.as_mut() {
             Some(mode) => mode.on_text(grid),
             None => {
-                let (mode, outcome) = VisualMode::new(grid, &self.config.alphabet(), v.linewise);
+                let (mode, outcome) = VisualMode::new(
+                    grid,
+                    &self.config.alphabet(),
+                    v.linewise,
+                    &self.config.keys.visual,
+                );
                 v.mode = Some(mode);
                 outcome
             }
@@ -303,10 +324,7 @@ impl<P: Platform> Controller<P> {
             && v.yank_pending
             && let Some(mode) = v.mode.as_mut()
         {
-            let outcome = mode.on_key(Key::Char {
-                c: 'y',
-                shift: false,
-            });
+            let outcome = mode.on_key(mode.copy_key());
             self.apply_visual(outcome);
         }
     }
@@ -318,14 +336,34 @@ impl<P: Platform> Controller<P> {
             visible(found, window.frame),
             DEFAULT_MERGE_IOU,
         ));
-        let (mode, outcome) = HintMode::new(&elements, &self.config.alphabet());
+        let alphabet = self.config.alphabet();
+        self.start_labels(elements, &alphabet, Target::Window(window))
+    }
+
+    fn start_points(&mut self, move_only: bool) -> vimos_platform::Result<()> {
+        // Points don't need a window: with none (an empty desktop), use the pointer's display.
+        let near = self.platform.focused_window().ok().map(|w| w.frame);
+        let display = self.platform.display_frame(near)?;
+        let points = point_grid(display, self.config.points.spacing);
+        let alphabet = self.config.points_alphabet();
+        self.start_labels(points, &alphabet, Target::Points { move_only })
+    }
+
+    /// Hint mode over `elements`: draws their labels and takes the keyboard.
+    fn start_labels(
+        &mut self,
+        elements: Vec<Element>,
+        alphabet: &[char],
+        target: Target,
+    ) -> vimos_platform::Result<()> {
+        let (mode, outcome) = HintMode::new(&elements, alphabet);
         if outcome == HintOutcome::Cancel {
             return Ok(());
         }
         self.mode = Mode::Hint {
             mode,
-            window,
             elements,
+            target,
         };
         self.apply_hint(outcome);
         if matches!(self.mode, Mode::Hint { .. }) {
@@ -344,9 +382,14 @@ impl<P: Platform> Controller<P> {
             .and_then(|f| area_containing(&areas, f));
         // No panes of any kind: scroll the whole window instead.
         let (mut mode, outcome) = if areas.is_empty() {
-            ScrollMode::window(window.frame)
+            ScrollMode::window(window.frame, &self.config.keys.scroll)
         } else {
-            ScrollMode::new(areas, focused, &self.config.alphabet())
+            ScrollMode::new(
+                areas,
+                focused,
+                &self.config.alphabet(),
+                &self.config.keys.scroll,
+            )
         };
         mode.set_line(self.config.scroll.line);
         if outcome == ScrollOutcome::Exit {
@@ -366,7 +409,7 @@ impl<P: Platform> Controller<P> {
 
     fn start_grid(&mut self) -> vimos_platform::Result<()> {
         let window = self.platform.focused_window()?;
-        let (mode, outcome) = GridMode::new(window.frame);
+        let (mode, outcome) = GridMode::new(window.frame, &self.config.keys.grid);
         self.mode = Mode::Grid { mode };
         self.apply_grid(outcome);
         self.platform.key_capture().start(self.boxed_sink())?;
@@ -554,33 +597,49 @@ impl<P: Platform> Controller<P> {
     fn apply_hint(&mut self, outcome: HintOutcome) {
         let Mode::Hint {
             mode,
-            window,
             elements,
+            target,
         } = &self.mode
         else {
             return;
         };
         match outcome {
             HintOutcome::Continue { typed, visible } => {
+                // Sets, not scans: points mode can have thousands of labels.
+                let visible: HashSet<ElementId> = visible.into_iter().collect();
+                let frames: HashMap<ElementId, Rect> =
+                    elements.iter().map(|e| (e.id, e.frame)).collect();
                 let labels: Vec<(Rect, String)> = mode
                     .labels()
                     .iter()
                     .filter(|(_, id)| visible.contains(id))
-                    .filter_map(|(l, id)| frame_of(elements, *id).map(|f| (f, l.clone())))
+                    .filter_map(|(l, id)| frames.get(id).map(|f| (*f, l.clone())))
                     .collect();
                 self.platform.overlay().show_labels(&labels, &typed);
             }
             HintOutcome::Act { id, action } => {
-                let (window, element) = (
-                    window.clone(),
-                    elements.iter().find(|e| e.id == id).cloned(),
-                );
+                let element = elements.iter().find(|e| e.id == id).cloned();
+                let target = target.clone();
+                // Release the keyboard and hide the labels before acting.
                 self.end();
-                if let Some(element) = element {
-                    let prefer = self.config.prefer_for(&window.app_id);
-                    if let Err(e) = self.platform.perform(&window, &element, action, prefer) {
-                        eprintln!("vimos: {e}");
+                let Some(element) = element else { return };
+                let result = match target {
+                    Target::Window(window) => {
+                        let prefer = self.config.prefer_for(&window.app_id);
+                        self.platform.perform(&window, &element, action, prefer)
                     }
+                    Target::Points { move_only } => {
+                        let f = element.frame;
+                        let (x, y) = (f.x + f.w / 2.0, f.y + f.h / 2.0);
+                        if move_only {
+                            self.platform.move_pointer(x, y)
+                        } else {
+                            self.platform.click_at(x, y, action == Action::RightClick)
+                        }
+                    }
+                };
+                if let Err(e) = result {
+                    eprintln!("vimos: {e}");
                 }
             }
             HintOutcome::Cancel => self.end(),
@@ -717,8 +776,4 @@ impl<P: Platform> Controller<P> {
         let sink = self.sink.clone();
         Box::new(move |e| sink(e))
     }
-}
-
-fn frame_of(elements: &[Element], id: ElementId) -> Option<Rect> {
-    elements.iter().find(|e| e.id == id).map(|e| e.frame)
 }

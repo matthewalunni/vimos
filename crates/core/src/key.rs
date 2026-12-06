@@ -41,9 +41,75 @@ pub fn typed_char(c: char, shift: bool) -> char {
     }
 }
 
+/// Inverse of `typed_char` for shifted characters: the unshifted key and `true`.
+/// `None` when `typed` is not something Shift produces on a US layout.
+pub fn base_char(typed: char) -> Option<(char, bool)> {
+    let base = match typed {
+        'A'..='Z' => typed.to_ascii_lowercase(),
+        '!' => '1',
+        '@' => '2',
+        '#' => '3',
+        '$' => '4',
+        '%' => '5',
+        '^' => '6',
+        '&' => '7',
+        '*' => '8',
+        '(' => '9',
+        ')' => '0',
+        '_' => '-',
+        '+' => '=',
+        '{' => '[',
+        '}' => ']',
+        '|' => '\\',
+        ':' => ';',
+        '"' => '\'',
+        '<' => ',',
+        '>' => '.',
+        '?' => '/',
+        '~' => '`',
+        _ => return None,
+    };
+    Some((base, true))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base_char_inverts_typed_char() {
+        for (typed, base) in [
+            ('A', 'a'),
+            ('Z', 'z'),
+            ('!', '1'),
+            ('@', '2'),
+            ('#', '3'),
+            ('$', '4'),
+            ('%', '5'),
+            ('^', '6'),
+            ('&', '7'),
+            ('*', '8'),
+            ('(', '9'),
+            (')', '0'),
+            ('_', '-'),
+            ('+', '='),
+            ('{', '['),
+            ('}', ']'),
+            ('|', '\\'),
+            (':', ';'),
+            ('"', '\''),
+            ('<', ','),
+            ('>', '.'),
+            ('?', '/'),
+            ('~', '`'),
+        ] {
+            assert_eq!(base_char(typed), Some((base, true)), "{typed}");
+            assert_eq!(typed_char(base, true), typed);
+        }
+        assert_eq!(base_char('a'), None);
+        assert_eq!(base_char('4'), None);
+        assert_eq!(base_char(' '), None);
+    }
 
     #[test]
     fn shift_applies_us_layout() {

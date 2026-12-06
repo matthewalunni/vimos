@@ -1,6 +1,8 @@
 //! Visual mode: pick a start word, extend with vim motions, copy with `y`. It produces
 //! mouse steps; the app draws the selection and copies its own text.
-use crate::{Key, Point, Pos, Rect, TextGrid, generate_labels, typed_char};
+use crate::{
+    Key, Point, Pos, Rect, TextGrid, VisualAction, VisualKeys, generate_labels, typed_char,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MouseStep {
@@ -66,11 +68,17 @@ pub struct VisualMode {
     held: Option<Point>,
     /// Where the last drag went.
     last: Point,
+    keys: VisualKeys,
 }
 
 impl VisualMode {
     /// Starts by labelling every word; `linewise` starts in line selection (`V`).
-    pub fn new(grid: TextGrid, alphabet: &[char], linewise: bool) -> (VisualMode, VisualOutcome) {
+    pub fn new(
+        grid: TextGrid,
+        alphabet: &[char],
+        linewise: bool,
+        keys: &VisualKeys,
+    ) -> (VisualMode, VisualOutcome) {
         let starts = grid.word_starts();
         let labels: Vec<(String, Pos)> = generate_labels(alphabet, starts.len())
             .into_iter()
@@ -86,6 +94,7 @@ impl VisualMode {
             },
             held: None,
             last: Point { x: 0., y: 0. },
+            keys: keys.clone(),
         };
         if empty {
             mode.phase = Phase::Done;
@@ -99,6 +108,11 @@ impl VisualMode {
         }
         let out = mode.labels_outcome();
         (mode, out)
+    }
+
+    /// The key that copies the selection.
+    pub fn copy_key(&self) -> Key {
+        self.keys.get(VisualAction::Copy).first
     }
 
     pub fn held(&self) -> Option<Point> {
@@ -250,10 +264,7 @@ impl VisualMode {
                 steps: vec![],
                 message: None,
             },
-            Key::Char {
-                c: '/',
-                shift: false,
-            } if typed.is_empty() => {
+            key if typed.is_empty() && self.keys.action_for(key) == Some(VisualAction::Search) => {
                 self.phase = Phase::Prompt {
                     labels,
                     query: String::new(),
@@ -340,27 +351,28 @@ impl VisualMode {
                     message: None,
                 };
             }
-            Key::Char { c, shift } => match typed_char(c, shift) {
-                'h' => (g.left(cursor), linewise),
-                'l' => (g.right(cursor), linewise),
-                'w' => (g.word_next(cursor), linewise),
-                'b' => (g.word_prev(cursor), linewise),
-                'e' => (g.word_end(cursor), linewise),
-                '0' => (g.line_start(cursor), linewise),
-                '$' => (g.line_end(cursor), linewise),
-                'j' => (g.down(cursor), linewise),
-                'k' => (g.up(cursor), linewise),
-                'v' => (cursor, false),
-                'V' => (cursor, true),
-                'y' => {
-                    self.held = None;
-                    return VisualOutcome::Yank {
-                        steps: vec![MouseStep::Up(self.last)],
-                    };
+            Key::Backspace | Key::Tab | Key::Enter | Key::Other | Key::Char { .. } => {
+                match self.keys.action_for(key) {
+                    Some(VisualAction::Left) => (g.left(cursor), linewise),
+                    Some(VisualAction::Right) => (g.right(cursor), linewise),
+                    Some(VisualAction::WordNext) => (g.word_next(cursor), linewise),
+                    Some(VisualAction::WordPrev) => (g.word_prev(cursor), linewise),
+                    Some(VisualAction::WordEnd) => (g.word_end(cursor), linewise),
+                    Some(VisualAction::LineStart) => (g.line_start(cursor), linewise),
+                    Some(VisualAction::LineEnd) => (g.line_end(cursor), linewise),
+                    Some(VisualAction::Down) => (g.down(cursor), linewise),
+                    Some(VisualAction::Up) => (g.up(cursor), linewise),
+                    Some(VisualAction::Charwise) => (cursor, false),
+                    Some(VisualAction::Linewise) => (cursor, true),
+                    Some(VisualAction::Copy) => {
+                        self.held = None;
+                        return VisualOutcome::Yank {
+                            steps: vec![MouseStep::Up(self.last)],
+                        };
+                    }
+                    Some(VisualAction::Search) | None => (cursor, linewise),
                 }
-                _ => (cursor, linewise),
-            },
-            Key::Backspace | Key::Tab | Key::Enter | Key::Other => (cursor, linewise),
+            }
         };
         self.phase = Phase::Select {
             anchor,
@@ -575,14 +587,16 @@ mod tests {
 
     /// Grid "ab cde" / "fghij", started with the label on "cde" (row 0, text col 3).
     fn on_cde() -> VisualMode {
-        let (mut m, _) = VisualMode::new(mono(&["ab cde", "fghij"]), &ABC, false);
+        let (mut m, _) =
+            VisualMode::new(mono(&["ab cde", "fghij"]), &ABC, false, &Default::default());
         m.on_key(key('s'));
         m
     }
 
     #[test]
     fn starts_with_labels_on_words() {
-        let (_, out) = VisualMode::new(mono(&["ab cde", "fghij"]), &ABC, false);
+        let (_, out) =
+            VisualMode::new(mono(&["ab cde", "fghij"]), &ABC, false, &Default::default());
         assert_eq!(
             out,
             VisualOutcome::Labels {
@@ -598,7 +612,8 @@ mod tests {
 
     #[test]
     fn label_presses_mouse_at_word() {
-        let (mut m, _) = VisualMode::new(mono(&["ab cde", "fghij"]), &ABC, false);
+        let (mut m, _) =
+            VisualMode::new(mono(&["ab cde", "fghij"]), &ABC, false, &Default::default());
         assert_eq!(
             m.on_key(key('s')),
             VisualOutcome::Mouse {
@@ -750,7 +765,8 @@ mod tests {
 
     #[test]
     fn linewise_start_from_scroll_mode() {
-        let (mut m, _) = VisualMode::new(mono(&["ab cde", "fghij"]), &ABC, true);
+        let (mut m, _) =
+            VisualMode::new(mono(&["ab cde", "fghij"]), &ABC, true, &Default::default());
         assert_eq!(
             m.on_key(key('d')),
             VisualOutcome::Mouse {
@@ -779,7 +795,8 @@ mod tests {
 
     #[test]
     fn slash_enter_starts_at_fuzzy_match() {
-        let (mut m, _) = VisualMode::new(mono(&["ab cde", "fghij"]), &ABC, false);
+        let (mut m, _) =
+            VisualMode::new(mono(&["ab cde", "fghij"]), &ABC, false, &Default::default());
         assert_eq!(
             m.on_key(key('/')),
             VisualOutcome::Prompt {
@@ -808,7 +825,7 @@ mod tests {
 
     #[test]
     fn esc_in_prompt_returns_to_labels() {
-        let (mut m, _) = VisualMode::new(mono(&["ab"]), &ABC, false);
+        let (mut m, _) = VisualMode::new(mono(&["ab"]), &ABC, false, &Default::default());
         m.on_key(key('/'));
         assert_eq!(
             m.on_key(Key::Esc),
@@ -821,7 +838,7 @@ mod tests {
 
     #[test]
     fn empty_grid_cancels_without_mouse() {
-        let (m, out) = VisualMode::new(TextGrid::default(), &ABC, false);
+        let (m, out) = VisualMode::new(TextGrid::default(), &ABC, false, &Default::default());
         assert_eq!(
             out,
             VisualOutcome::Cancel {
@@ -868,8 +885,12 @@ mod tests {
     #[test]
     fn on_text_ignores_a_misread_highlighted_row() {
         let nine = ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'];
-        let (mut m, _) =
-            VisualMode::new(mono(&["ab cde", "fghij", "klmno", "pqrst"]), &nine, false);
+        let (mut m, _) = VisualMode::new(
+            mono(&["ab cde", "fghij", "klmno", "pqrst"]),
+            &nine,
+            false,
+            &Default::default(),
+        );
         m.on_key(key('s'));
         m.on_key(key('j'));
         // The selected rows read badly while highlighted; nothing scrolled.
@@ -890,7 +911,12 @@ mod tests {
     #[test]
     fn pick_phase_follows_scrolling() {
         let nine = ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'];
-        let (mut m, _) = VisualMode::new(mono(&["ab cde", "fghij", "klmno"]), &nine, false);
+        let (mut m, _) = VisualMode::new(
+            mono(&["ab cde", "fghij", "klmno"]),
+            &nine,
+            false,
+            &Default::default(),
+        );
         // A line printed above while the user reads the labels: everything moved down.
         let out = m.on_text(mono(&["new", "ab cde", "fghij", "klmno"]));
         let VisualOutcome::Labels { labels, .. } = out else {
@@ -910,7 +936,7 @@ mod tests {
 
     #[test]
     fn pick_phase_cancels_when_text_is_gone() {
-        let (mut m, _) = VisualMode::new(mono(&["ab cde"]), &ABC, false);
+        let (mut m, _) = VisualMode::new(mono(&["ab cde"]), &ABC, false, &Default::default());
         assert_eq!(
             m.on_text(TextGrid::default()),
             VisualOutcome::Cancel {
@@ -927,5 +953,16 @@ mod tests {
         assert_eq!(m.release_in_place(), vec![MouseStep::Up(right(0, 4))]);
         assert_eq!(m.held(), None);
         assert_eq!(m.release_in_place(), vec![]);
+    }
+
+    #[test]
+    fn remapped_copy_key_yanks() {
+        let mut keys = VisualKeys::default();
+        keys.set(VisualAction::Copy, crate::parse_binding("c").unwrap());
+        let (mut m, _) = VisualMode::new(mono(&["ab cde", "fghij"]), &ABC, false, &keys);
+        m.on_key(key('a'));
+        assert_eq!(m.copy_key(), key('c'));
+        assert_eq!(m.on_key(key('y')), VisualOutcome::Ignored);
+        assert!(matches!(m.on_key(key('c')), VisualOutcome::Yank { .. }));
     }
 }
