@@ -178,8 +178,18 @@ impl Overlay for MacOverlay {
             text.setDrawsBackground(true);
             text.setBackgroundColor(Some(&bg));
             text.sizeToFit();
-            let h = text.frame().size.height;
-            let (x, y) = label_origin_in(screen, *frame, h);
+            let size = text.frame().size;
+            // A point (zero-size frame) gets its label centred on it.
+            let at = if frame.w == 0.0 && frame.h == 0.0 {
+                Rect {
+                    x: frame.x - size.width / 2.0,
+                    y: frame.y - size.height / 2.0,
+                    ..*frame
+                }
+            } else {
+                *frame
+            };
+            let (x, y) = label_origin_in(screen, at, size.height);
             text.setFrameOrigin(NSPoint::new(x, y));
             view.addSubview(&text);
         }

@@ -1,5 +1,6 @@
 //! Drives hint and scroll modes through a `Platform`. OS-independent and unit-tested
 //! against a fake backend; the daemon owns one and feeds it commands and capture events.
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use vimos_core::{
     Action, Config, DEFAULT_MERGE_IOU, Element, ElementId, GridMode, GridOutcome, HintMode,
@@ -340,8 +341,9 @@ impl<P: Platform> Controller<P> {
     }
 
     fn start_points(&mut self, move_only: bool) -> vimos_platform::Result<()> {
-        let window = self.platform.focused_window()?;
-        let display = self.platform.display_frame(&window)?;
+        // Points don't need a window: with none (an empty desktop), use the pointer's display.
+        let near = self.platform.focused_window().ok().map(|w| w.frame);
+        let display = self.platform.display_frame(near)?;
         let points = point_grid(display, self.config.points.spacing);
         let alphabet = self.config.points_alphabet();
         self.start_labels(points, &alphabet, Target::Points { move_only })
@@ -603,11 +605,15 @@ impl<P: Platform> Controller<P> {
         };
         match outcome {
             HintOutcome::Continue { typed, visible } => {
+                // Sets, not scans: points mode can have thousands of labels.
+                let visible: HashSet<ElementId> = visible.into_iter().collect();
+                let frames: HashMap<ElementId, Rect> =
+                    elements.iter().map(|e| (e.id, e.frame)).collect();
                 let labels: Vec<(Rect, String)> = mode
                     .labels()
                     .iter()
                     .filter(|(_, id)| visible.contains(id))
-                    .filter_map(|(l, id)| frame_of(elements, *id).map(|f| (f, l.clone())))
+                    .filter_map(|(l, id)| frames.get(id).map(|f| (*f, l.clone())))
                     .collect();
                 self.platform.overlay().show_labels(&labels, &typed);
             }
@@ -770,8 +776,4 @@ impl<P: Platform> Controller<P> {
         let sink = self.sink.clone();
         Box::new(move |e| sink(e))
     }
-}
-
-fn frame_of(elements: &[Element], id: ElementId) -> Option<Rect> {
-    elements.iter().find(|e| e.id == id).map(|e| e.frame)
 }

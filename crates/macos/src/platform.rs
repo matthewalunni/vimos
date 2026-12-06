@@ -407,8 +407,10 @@ impl Platform for MacPlatform {
         Ok(frame)
     }
 
-    fn display_frame(&self, w: &WindowInfo) -> Result<Rect> {
+    fn display_frame(&self, near: Option<Rect>) -> Result<Rect> {
         use core_graphics::display::CGDisplay;
+        use core_graphics::event::CGEvent;
+        use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
         let to_rect = |d: CGDisplay| {
             let b = d.bounds();
             Rect {
@@ -423,9 +425,27 @@ impl Platform for MacPlatform {
             .into_iter()
             .map(|id| to_rect(CGDisplay::new(id)))
             .collect();
-        // The display holding the window's centre, else the one it overlaps most.
-        let (cx, cy) = (w.frame.x + w.frame.w / 2.0, w.frame.y + w.frame.h / 2.0);
-        let overlap = |d: &Rect| d.intersection(&w.frame).map_or(0.0, |r| r.area());
+        // Without a window: a zero-size frame at the pointer.
+        let pointer = || {
+            CGEventSource::new(CGEventSourceStateID::HIDSystemState)
+                .ok()
+                .and_then(|s| CGEvent::new(s).ok())
+                .map(|e| {
+                    let p = e.location();
+                    Rect {
+                        x: p.x,
+                        y: p.y,
+                        w: 0.0,
+                        h: 0.0,
+                    }
+                })
+        };
+        let Some(target) = near.or_else(pointer) else {
+            return Ok(to_rect(CGDisplay::main()));
+        };
+        // The display holding the target's centre, else the one it overlaps most.
+        let (cx, cy) = (target.x + target.w / 2.0, target.y + target.h / 2.0);
+        let overlap = |d: &Rect| d.intersection(&target).map_or(0.0, |r| r.area());
         Ok(displays
             .iter()
             .find(|d| cx >= d.x && cx < d.x + d.w && cy >= d.y && cy < d.y + d.h)

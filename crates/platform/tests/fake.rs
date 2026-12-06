@@ -106,7 +106,7 @@ impl Platform for FakePlatform {
     fn reveal(&self, _: u64) -> Result<Option<Rect>> {
         Ok(None)
     }
-    fn display_frame(&self, _: &WindowInfo) -> Result<Rect> {
+    fn display_frame(&self, _: Option<Rect>) -> Result<Rect> {
         Ok(WINDOW)
     }
     fn click_at(&self, _: f64, _: f64, _: bool) -> Result<()> {

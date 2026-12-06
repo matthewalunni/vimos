@@ -542,7 +542,15 @@ fn check_value(table: &[&str], key: &str, value: &str) -> Result<Option<[char; 9
         (["hint"] | ["points"], "alphabet") => {
             let mut distinct: Vec<char> = Vec::new();
             for c in value.chars().flat_map(char::to_lowercase) {
-                if !c.is_whitespace() && !distinct.contains(&c) {
+                if c.is_whitespace() {
+                    continue;
+                }
+                if !crate::config::typeable_letter(c) {
+                    return Err(format!(
+                        "\u{201c}{c}\u{201d} needs Shift or isn't on the keyboard, so no label could use it"
+                    ));
+                }
+                if !distinct.contains(&c) {
                     distinct.push(c);
                 }
             }
@@ -952,6 +960,9 @@ mod tests {
                 .is_empty()
         );
         assert!(clashes_after("", &["points"], "alphabet", "qq").is_err());
+        let e = clashes_after("", &["points"], "alphabet", "ab!").unwrap_err();
+        assert!(e.contains('!'), "{e}");
+        assert!(clashes_after("", &["hint"], "alphabet", "asdé").is_err());
         let text = "[points]\nalphabet = \"qwer\"\n";
         let out = edit_for(&["points"], "alphabet", " ")
             .apply_to(text)

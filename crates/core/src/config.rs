@@ -10,8 +10,8 @@ const DEFAULT_ALPHABET: &str = "asdfghjkl";
 const DEFAULT_FONT_SIZE: f64 = 13.0;
 /// Points mode: about this far apart (screen points), by default.
 pub const DEFAULT_POINTS_SPACING: f64 = 50.0;
-/// Closer than this, the labels would cover each other and there'd be thousands of them.
-pub const MIN_POINTS_SPACING: f64 = 30.0;
+/// Closer than this, three-letter labels at the default font size would cover each other.
+pub const MIN_POINTS_SPACING: f64 = 40.0;
 /// How far `j`/`k`/`h`/`l` scroll in a pane only the wheel moves (`scroll.line`).
 pub const DEFAULT_LINE: f64 = 40.0;
 
@@ -60,8 +60,7 @@ impl Default for HintConfig {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PointsConfig {
     /// Label letters for points mode; empty means the hint alphabet.
     pub alphabet: String,
@@ -132,7 +131,8 @@ type RawTable = HashMap<String, String>;
 struct RawConfig {
     general: GeneralConfig,
     hint: HintConfig,
-    points: PointsConfig,
+    /// Loose like `hotkeys`: a value of the wrong type warns instead of resetting the file.
+    points: Option<toml::Value>,
     scroll: ScrollConfig,
     hotkeys: Option<toml::Value>,
     keys: Option<toml::Value>,
@@ -175,7 +175,6 @@ impl Config {
         let mut config = Config {
             general: raw.general,
             hint: raw.hint,
-            points: raw.points,
             scroll: raw.scroll,
             apps: raw.apps,
             ..Config::default()
@@ -190,6 +189,7 @@ impl Config {
         } else {
             config.hint.alphabet = alphabet;
         }
+        config.points = parse_points(raw.points.as_ref(), &mut warnings);
         if !config.points.alphabet.trim().is_empty() {
             let alphabet = normalize_alphabet(&config.points.alphabet);
             if alphabet.chars().count() < 2 {
@@ -325,6 +325,31 @@ fn fall_back_on_clash(clashes: Vec<crate::Clash>, warnings: &mut Vec<String>) ->
     !clashes.is_empty()
 }
 
+/// `[points]`, field by field: anything of the wrong type warns and keeps its default.
+fn parse_points(value: Option<&toml::Value>, warnings: &mut Vec<String>) -> PointsConfig {
+    let mut points = PointsConfig::default();
+    let table = match value {
+        None => return points,
+        Some(toml::Value::Table(t)) => t,
+        Some(_) => {
+            warnings.push("points must be a table, using the defaults".into());
+            return points;
+        }
+    };
+    for (key, v) in table {
+        match (key.as_str(), v) {
+            ("alphabet", toml::Value::String(s)) => points.alphabet = s.clone(),
+            ("spacing", toml::Value::Float(f)) => points.spacing = *f,
+            ("spacing", toml::Value::Integer(i)) => points.spacing = *i as f64,
+            ("alphabet" | "spacing", _) => warnings.push(format!(
+                "points.{key} has the wrong type, using the default"
+            )),
+            _ => warnings.push(format!("points.{key} is not a known setting, ignoring it")),
+        }
+    }
+    points
+}
+
 fn parse_hotkeys(raw: &RawTable, warnings: &mut Vec<String>) -> Hotkeys {
     let mut hotkeys = Hotkeys::default();
     for (name, value) in raw {
@@ -396,14 +421,22 @@ fn positive(n: f64) -> bool {
 }
 
 /// Lowercases and drops repeated letters, keeping the first of each.
+/// The distinct label letters in `raw`, lowercased, keeping only keys typed without
+/// Shift on a US layout (vimos reads keys that way; Shift on a label's last letter
+/// right-clicks). Anything else could never complete a label.
 fn normalize_alphabet(raw: &str) -> String {
     let mut out = String::new();
     for c in raw.chars().flat_map(char::to_lowercase) {
-        if !c.is_whitespace() && !out.contains(c) {
+        if typeable_letter(c) && !out.contains(c) {
             out.push(c);
         }
     }
     out
+}
+
+/// A character a single unshifted key types on a US layout.
+pub(crate) fn typeable_letter(c: char) -> bool {
+    c.is_ascii_graphic() && crate::base_char(c).is_none()
 }
 
 #[cfg(test)]
@@ -550,6 +583,38 @@ mod tests {
         let (c, w) = Config::parse("[hint]\nalphabet = \"asdf\"\n[points]\nalphabet = \"\"\n");
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(c.points_alphabet(), vec!['a', 's', 'd', 'f']);
+    }
+
+    #[test]
+    fn wrong_type_in_points_warns_and_keeps_the_rest_of_the_file() {
+        let text =
+            "[hotkeys]\nhint = \"cmd+j\"\n[points]\nspacing = \"60\"\nalphabet = 5\nsize = 1\n";
+        let (c, w) = Config::parse(text);
+        assert_eq!(
+            format_hotkey(c.hotkeys.hint.as_ref().unwrap()),
+            "cmd+j",
+            "{w:?}"
+        );
+        assert_eq!(c.points, PointsConfig::default());
+        assert_eq!(w.len(), 3, "{w:?}");
+        let (c, w) = Config::parse("points = 3\n[hint]\nfont_size = 20\n");
+        assert_eq!(c.hint.font_size, 20.0);
+        assert_eq!(w.len(), 1, "{w:?}");
+        let (c, _) = Config::parse("[points]\nspacing = 60\n");
+        assert_eq!(c.points.spacing, 60.0);
+    }
+
+    #[test]
+    fn alphabets_keep_only_letters_a_key_can_type() {
+        let (c, w) =
+            Config::parse("[hint]\nalphabet = \"a!s:dé;\"\n[points]\nalphabet = \"Q@W\"\n");
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(c.alphabet(), vec!['a', 's', 'd', ';']);
+        assert_eq!(c.points_alphabet(), vec!['q', 'w']);
+        // Too few typeable letters left: the usual fallback.
+        let (c, w) = Config::parse("[points]\nalphabet = \"q!@#\"\n");
+        assert_eq!(c.points_alphabet(), c.alphabet());
+        assert_eq!(w.len(), 1, "{w:?}");
     }
 
     #[test]

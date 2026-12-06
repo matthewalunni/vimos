@@ -46,7 +46,9 @@ pub struct WindowInfo {
 }
 
 pub trait Overlay {
-    /// Draws `labels` at their frames, highlighting the `typed` prefix.
+    /// Draws `labels` at their frames, highlighting the `typed` prefix. A label goes at
+    /// its frame's top-left corner, except on a zero-size frame (a point), where it's
+    /// centred.
     fn show_labels(&self, labels: &[(Rect, String)], typed: &str);
     fn show_outline(&self, frame: Rect);
     /// Search UI: a `prompt` line at the bottom of `area`, a thin outline on each match
@@ -104,8 +106,9 @@ pub trait Platform {
     fn search_items(&self, area: &ScrollArea) -> Result<Vec<SearchItem>>;
     /// Scrolls search item `id` into view and selects it; returns its new frame.
     fn reveal(&self, id: u64) -> Result<Option<Rect>>;
-    /// Frame of the whole display holding `w` (top-left origin, like every frame here).
-    fn display_frame(&self, w: &WindowInfo) -> Result<Rect>;
+    /// Frame of the whole display holding the centre of `near`, or the one under the
+    /// pointer when `near` is `None` (top-left origin, like every frame here).
+    fn display_frame(&self, near: Option<Rect>) -> Result<Rect>;
     fn click_at(&self, x: f64, y: f64, right: bool) -> Result<()>;
     /// Moves the pointer to `(x, y)` without clicking.
     fn move_pointer(&self, x: f64, y: f64) -> Result<()>;

@@ -108,7 +108,8 @@ yellow labels, over windows, the desktop and the Dock alike.
 
 **2. Type the label nearest your target.** The labels use your hint letters
 (`asdfghjkl` unless you changed them) and get only as long as the grid needs: three
-letters at the default spacing on a laptop screen. After each letter only the labels
+letters at the default spacing on a laptop screen, four on a large external display
+unless you add letters or widen the spacing. After each letter only the labels
 starting with what you've typed stay.
 
 **3. The click lands under the label.** Points mode closes and clicks the spot the label
@@ -121,7 +122,7 @@ itself after 10 seconds without a key.
 **Making the grid finer or coarser.** On the Points page in Settings:
 
 - **Spacing** is about how far apart the points are, in screen points (50 by default,
-  at least 30). At 50 a 1440×900 screen gets 29 × 18 = 522 points. Smaller spacing
+  at least 40). At 50 a 1440×900 screen gets 29 × 18 = 522 points. Smaller spacing
   means more points and, past a point, longer labels.
 - **Label letters** are points mode's own letters. Leave it empty to use the hint
   letters. More letters keep labels short: with 26, the 522 points above need only two
@@ -395,7 +396,7 @@ alphabet = "asdfghjkl"   # letters used for labels, home row by default
 font_size = 13
 
 [points]
-spacing = 50             # about how far apart the points are (at least 30)
+spacing = 50             # about how far apart the points are (at least 40)
 # alphabet = "asdfghjklqwertyuiop"   # its own letters; unset uses [hint] alphabet
 
 # Per app, keyed by bundle id: "click" sends a real mouse click instead of an

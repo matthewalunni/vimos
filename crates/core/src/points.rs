@@ -3,15 +3,12 @@
 //! and the label overlay drive them unchanged.
 use crate::{Element, ElementId, Rect, Role};
 
-/// Each point's frame: about one label, centred on the point, so the label covers the
-/// spot it clicks. (The overlay draws a label from its frame's top-left corner.)
-pub const POINT_FRAME: (f64, f64) = (28.0, 18.0);
-
 /// An even grid of points over `area`, about `spacing` apart: as many columns and rows as
 /// fit at that spacing (rounded, at least one each), stretched to fill the area, so each
-/// point sits in the middle of its cell. Ids count from 0, top-left to bottom-right; a
-/// click goes to each frame's centre. Labels get longer as the grid gets finer: with `n`
-/// letters, up to `n²` points keep two-letter labels and up to `n³` three.
+/// point sits in the middle of its cell. Each frame is zero-size, at the point: the
+/// overlay centres a label on such a frame. Ids count from 0, top-left to bottom-right.
+/// Labels get longer as the grid gets finer: with `n` letters, up to `n²` points keep
+/// two-letter labels and up to `n³` three; past that, four.
 pub fn point_grid(area: Rect, spacing: f64) -> Vec<Element> {
     if area.w <= 0.0 || area.h <= 0.0 || spacing.is_nan() || spacing <= 0.0 {
         return Vec::new();
@@ -19,26 +16,19 @@ pub fn point_grid(area: Rect, spacing: f64) -> Vec<Element> {
     let count = |len: f64| ((len / spacing).round() as usize).max(1);
     let (cols, rows) = (count(area.w), count(area.h));
     let (dx, dy) = (area.w / cols as f64, area.h / rows as f64);
-    let (fw, fh) = POINT_FRAME;
     (0..rows)
         .flat_map(|r| (0..cols).map(move |c| (r, c)))
         .enumerate()
-        .map(|(i, (r, c))| {
-            let (x, y) = (
-                area.x + (c as f64 + 0.5) * dx,
-                area.y + (r as f64 + 0.5) * dy,
-            );
-            Element {
-                id: ElementId(i as u64),
-                role: Role::Other,
-                frame: Rect {
-                    x: x - fw / 2.0,
-                    y: y - fh / 2.0,
-                    w: fw,
-                    h: fh,
-                },
-                pressable: true,
-            }
+        .map(|(i, (r, c))| Element {
+            id: ElementId(i as u64),
+            role: Role::Other,
+            frame: Rect {
+                x: area.x + (c as f64 + 0.5) * dx,
+                y: area.y + (r as f64 + 0.5) * dy,
+                w: 0.0,
+                h: 0.0,
+            },
+            pressable: true,
         })
         .collect()
 }
@@ -71,6 +61,12 @@ mod tests {
         // 1440 / 50 = 28.8 → 29 columns; 900 / 50 = 18 rows.
         assert_eq!(point_grid(SCREEN, 50.0).len(), 29 * 18);
         assert_eq!(point_grid(SCREEN, 130.0).len(), 11 * 7);
+        // Each point is a zero-size frame, so the overlay centres its label on it.
+        assert!(
+            point_grid(SCREEN, 50.0)
+                .iter()
+                .all(|e| e.frame.w == 0.0 && e.frame.h == 0.0)
+        );
     }
 
     #[test]

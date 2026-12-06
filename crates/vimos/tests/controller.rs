@@ -26,6 +26,7 @@ enum Rec {
     Grid(Rect, usize),
     ClickAt(f64, f64, bool),
     MoveTo(f64, f64),
+    Display(Option<Rect>),
     Mouse(Vec<MouseStep>, SelectModifier),
     Copy,
 }
@@ -51,6 +52,8 @@ struct Fake {
     elements: Vec<Element>,
     areas: Vec<ScrollArea>,
     focused: Option<Rect>,
+    /// No focused window (an empty desktop).
+    no_window: bool,
 }
 
 impl Fake {
@@ -118,6 +121,9 @@ impl KeyCapture for Fake {
 
 impl Platform for Fake {
     fn focused_window(&self) -> Result<WindowInfo> {
+        if self.no_window {
+            return Err(PlatformError::NoFocusedWindow);
+        }
         Ok(WindowInfo {
             app_id: "com.tinyspeck.slackmacgap".into(),
             frame: WIN,
@@ -177,7 +183,8 @@ impl Platform for Fake {
             h: 20.,
         }))
     }
-    fn display_frame(&self, _: &WindowInfo) -> Result<Rect> {
+    fn display_frame(&self, near: Option<Rect>) -> Result<Rect> {
+        self.rec(Rec::Display(near));
         Ok(DISPLAY)
     }
     fn click_at(&self, x: f64, y: f64, right: bool) -> Result<()> {
@@ -459,10 +466,31 @@ fn grid_click_releases_keys_before_clicking() {
 
 /// The labels points mode drew when it started.
 fn points_labels(c: &Controller<Fake>) -> Vec<String> {
-    let Some(Rec::Labels(l)) = log(c).first().cloned() else {
-        panic!("expected labels first: {:?}", log(c))
-    };
-    l
+    log(c)
+        .into_iter()
+        .find_map(|r| match r {
+            Rec::Labels(l) => Some(l),
+            _ => None,
+        })
+        .expect("points mode drew labels")
+}
+
+#[test]
+fn points_use_the_window_display_or_the_pointer_one_without_a_window() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Points { move_only: false });
+    assert_eq!(log(&c)[0], Rec::Display(Some(WIN)));
+    let mut c = controller(
+        Fake {
+            no_window: true,
+            ..Fake::default()
+        },
+        "",
+    );
+    c.command(Command::Points { move_only: false });
+    assert_eq!(log(&c)[0], Rec::Display(None));
+    assert!(c.is_active());
+    assert_eq!(points_labels(&c).len(), 32 * 20);
 }
 
 #[test]
@@ -475,7 +503,7 @@ fn points_label_an_even_grid_over_the_display_and_click_one() {
     assert_eq!(labels.len(), 32 * 20);
     assert_eq!(labels.len(), expected.len());
     assert!(labels.iter().all(|l| (2..=3).contains(&l.len())));
-    assert_eq!(log(&c)[1], Rec::Start);
+    assert_eq!(log(&c)[2], Rec::Start);
     // The last label is the bottom-right point.
     let last = labels.last().unwrap().clone();
     for ch_ in last.chars() {
