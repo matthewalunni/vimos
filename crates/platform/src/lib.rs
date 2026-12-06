@@ -104,7 +104,11 @@ pub trait Platform {
     fn search_items(&self, area: &ScrollArea) -> Result<Vec<SearchItem>>;
     /// Scrolls search item `id` into view and selects it; returns its new frame.
     fn reveal(&self, id: u64) -> Result<Option<Rect>>;
+    /// Frame of the whole display holding `w` (top-left origin, like every frame here).
+    fn display_frame(&self, w: &WindowInfo) -> Result<Rect>;
     fn click_at(&self, x: f64, y: f64, right: bool) -> Result<()>;
+    /// Moves the pointer to `(x, y)` without clicking.
+    fn move_pointer(&self, x: f64, y: f64) -> Result<()>;
     /// Visual mode: posts these left-button steps, with `modifier` held on each one so
     /// the app selects text even when a program inside it has taken the mouse.
     fn mouse(&self, steps: &[MouseStep], modifier: SelectModifier) -> Result<()>;

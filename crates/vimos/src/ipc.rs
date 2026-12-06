@@ -23,6 +23,8 @@ pub fn status_path() -> PathBuf {
 pub fn parse_command(line: &str) -> Option<Command> {
     match line.trim() {
         "hint" => Some(Command::Hint),
+        "points" => Some(Command::Points { move_only: false }),
+        "points --move" => Some(Command::Points { move_only: true }),
         "scroll" => Some(Command::Scroll),
         "reload" => Some(Command::Reload),
         "grid" => Some(Command::Grid),
@@ -86,6 +88,19 @@ mod tests {
         assert_eq!(parse_command("reload"), Some(Command::Reload));
         assert_eq!(parse_command("grid"), Some(Command::Grid));
         assert_eq!(parse_command("visual"), Some(Command::Visual));
+    }
+
+    #[test]
+    fn parse_accepts_points_and_its_move_flag() {
+        assert_eq!(
+            parse_command("points\n"),
+            Some(Command::Points { move_only: false })
+        );
+        assert_eq!(
+            parse_command("points --move\n"),
+            Some(Command::Points { move_only: true })
+        );
+        assert_eq!(parse_command("points --fly"), None);
     }
 
     #[test]

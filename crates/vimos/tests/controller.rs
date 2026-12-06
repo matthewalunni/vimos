@@ -25,6 +25,7 @@ enum Rec {
     Reveal(u64),
     Grid(Rect, usize),
     ClickAt(f64, f64, bool),
+    MoveTo(f64, f64),
     Mouse(Vec<MouseStep>, SelectModifier),
     Copy,
 }
@@ -34,6 +35,14 @@ const WIN: Rect = Rect {
     y: 0.,
     w: 1000.,
     h: 800.,
+};
+
+/// The display holding `WIN`: larger, and not at the origin.
+const DISPLAY: Rect = Rect {
+    x: -200.,
+    y: 0.,
+    w: 1600.,
+    h: 1000.,
 };
 
 #[derive(Default)]
@@ -168,8 +177,15 @@ impl Platform for Fake {
             h: 20.,
         }))
     }
+    fn display_frame(&self, _: &WindowInfo) -> Result<Rect> {
+        Ok(DISPLAY)
+    }
     fn click_at(&self, x: f64, y: f64, right: bool) -> Result<()> {
         self.rec(Rec::ClickAt(x, y, right));
+        Ok(())
+    }
+    fn move_pointer(&self, x: f64, y: f64) -> Result<()> {
+        self.rec(Rec::MoveTo(x, y));
         Ok(())
     }
     fn mouse(&self, steps: &[MouseStep], modifier: SelectModifier) -> Result<()> {
@@ -439,6 +455,86 @@ fn grid_click_releases_keys_before_clicking() {
         l[l.len() - 3..],
         [Rec::Stop, Rec::Hide, Rec::ClickAt(500., 400., false)]
     );
+}
+
+/// The labels points mode drew when it started.
+fn points_labels(c: &Controller<Fake>) -> Vec<String> {
+    let Some(Rec::Labels(l)) = log(c).first().cloned() else {
+        panic!("expected labels first: {:?}", log(c))
+    };
+    l
+}
+
+#[test]
+fn points_label_an_even_grid_over_the_display_and_click_one() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Points { move_only: false });
+    let labels = points_labels(&c);
+    let expected = vimos_core::point_grid(DISPLAY, 9);
+    assert_eq!(labels.len(), expected.len());
+    assert!(labels.len() > 40);
+    assert!(labels.iter().all(|l| (1..=2).contains(&l.len())));
+    assert_eq!(log(&c)[1], Rec::Start);
+    // The last label is the bottom-right point.
+    let last = labels.last().unwrap().clone();
+    for ch_ in last.chars() {
+        c.on_event(ch(ch_));
+    }
+    let f = expected.last().unwrap().frame;
+    let l = log(&c);
+    assert_eq!(
+        l[l.len() - 3..],
+        [
+            Rec::Stop,
+            Rec::Hide,
+            Rec::ClickAt(f.x + f.w / 2.0, f.y + f.h / 2.0, false)
+        ]
+    );
+    assert!(f.x + f.w / 2.0 > WIN.w, "points reach past the window");
+    assert!(!c.is_active());
+}
+
+#[test]
+fn points_shift_right_clicks_and_move_flag_only_moves() {
+    let first = vimos_core::point_grid(DISPLAY, 9)[0].frame;
+    let (x, y) = (first.x + first.w / 2.0, first.y + first.h / 2.0);
+    let label = |c: &Controller<Fake>| points_labels(c)[0].clone();
+
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Points { move_only: false });
+    let l = label(&c);
+    let (head, last) = l.split_at(l.len() - 1);
+    for ch_ in head.chars() {
+        c.on_event(ch(ch_));
+    }
+    c.on_event(CaptureEvent::Key(Key::Char {
+        c: last.chars().next().unwrap().to_ascii_uppercase(),
+        shift: true,
+    }));
+    assert_eq!(log(&c).last(), Some(&Rec::ClickAt(x, y, true)));
+
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Points { move_only: true });
+    for ch_ in label(&c).chars() {
+        c.on_event(ch(ch_));
+    }
+    assert_eq!(log(&c).last(), Some(&Rec::MoveTo(x, y)));
+    assert!(!log(&c).iter().any(|r| matches!(r, Rec::ClickAt(..))));
+}
+
+#[test]
+fn points_esc_cancels_and_idle_timer_applies() {
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Points { move_only: false });
+    c.on_event(CaptureEvent::Key(Key::Esc));
+    assert!(!c.is_active());
+    assert!(!log(&c).iter().any(|r| matches!(r, Rec::ClickAt(..))));
+
+    let mut c = controller(Fake::with_buttons(0), "");
+    c.command(Command::Points { move_only: false });
+    let g = c.hint_idle_generation().expect("points has an idle timer");
+    c.on_idle(g);
+    assert!(!c.is_active());
 }
 
 #[test]

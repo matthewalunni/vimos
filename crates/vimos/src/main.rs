@@ -3,7 +3,7 @@ use vimos::{config_path::config_path, daemon, ipc};
 use vimos_core::Config;
 use vimos_platform::Platform;
 
-const USAGE: &str = "usage: vimos daemon | hint | scroll | grid | visual | reload | settings | doctor | dump [delay-seconds | --pid PID]";
+const USAGE: &str = "usage: vimos daemon | hint | points [--move] | scroll | grid | visual | reload | settings | doctor | dump [delay-seconds | --pid PID]";
 
 const NOT_ANSWERING: &str =
     "vimos isn't answering: run `vimos doctor`, or see ~/Library/Logs/vimos.log";
@@ -24,15 +24,15 @@ fn main() {
                 1
             }
         },
-        Some(cmd @ ("hint" | "scroll" | "grid" | "visual" | "reload" | "settings")) => {
-            match ipc::send(cmd) {
-                Ok(()) => 0,
-                Err(_) => {
-                    eprintln!("{NOT_ANSWERING}");
-                    1
-                }
+        Some(cmd @ ("hint" | "scroll" | "grid" | "visual" | "reload" | "settings")) => send(cmd),
+        Some("points") => match &args[1..] {
+            [] => send("points"),
+            [flag] if flag == "--move" => send("points --move"),
+            _ => {
+                eprintln!("{USAGE}");
+                2
             }
-        }
+        },
         Some("doctor") => doctor(),
         // Internal: exit 0 when this process has Accessibility permission (used by the daemon).
         Some("trusted") => i32::from(!vimos_macos::ax::is_trusted()),
@@ -43,6 +43,17 @@ fn main() {
         }
     };
     std::process::exit(code);
+}
+
+/// Hands `command` to the running daemon.
+fn send(command: &str) -> i32 {
+    match ipc::send(command) {
+        Ok(()) => 0,
+        Err(_) => {
+            eprintln!("{NOT_ANSWERING}");
+            1
+        }
+    }
 }
 
 /// Opening the app: show Settings, starting the daemon first if it was quit (its

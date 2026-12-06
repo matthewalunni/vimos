@@ -9,6 +9,7 @@ mod hint;
 mod key;
 mod keymap;
 mod labels;
+mod points;
 mod scroll;
 mod search;
 mod settings_model;
@@ -25,6 +26,7 @@ pub use hint::*;
 pub use key::*;
 pub use keymap::*;
 pub use labels::*;
+pub use points::*;
 pub use scroll::*;
 pub use search::*;
 pub use settings_model::{

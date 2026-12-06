@@ -2,16 +2,21 @@
 //! against a fake backend; the daemon owns one and feeds it commands and capture events.
 use std::sync::Arc;
 use vimos_core::{
-    Config, DEFAULT_MERGE_IOU, Element, ElementId, GridMode, GridOutcome, HintMode, HintOutcome,
-    Key, MouseStep, OcrLine, Rect, ScrollAction, ScrollArea, ScrollAreaId, ScrollMode,
+    Action, Config, DEFAULT_MERGE_IOU, Element, ElementId, GridMode, GridOutcome, HintMode,
+    HintOutcome, Key, MouseStep, OcrLine, Rect, ScrollAction, ScrollArea, ScrollAreaId, ScrollMode,
     ScrollOutcome, Search, SearchOutcome, TextGrid, VisualMode, VisualOutcome, area_containing,
-    collapse_rows, key_matches, merge_overlapping, visible,
+    collapse_rows, key_matches, merge_overlapping, point_grid, visible,
 };
 use vimos_platform::{CaptureEvent, Platform, PlatformError, WindowInfo};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Hint,
+    /// Labels on an even grid of points over the display (warpd's hint mode).
+    /// `move_only` moves the pointer there instead of clicking.
+    Points {
+        move_only: bool,
+    },
     Scroll,
     Grid,
     Visual,
@@ -38,10 +43,11 @@ pub type EventSink = Arc<dyn Fn(CaptureEvent) + Send + Sync>;
 
 enum Mode {
     Idle,
+    /// Hint and points modes: labels on `elements`, which are real ones or grid points.
     Hint {
         mode: HintMode,
-        window: WindowInfo,
         elements: Vec<Element>,
+        target: Target,
     },
     Scroll {
         mode: ScrollMode,
@@ -53,6 +59,15 @@ enum Mode {
         mode: GridMode,
     },
     Visual(Box<Visual>),
+}
+
+/// What typing a label acts on.
+#[derive(Clone)]
+enum Target {
+    /// Real elements of `window`, pressed through the platform.
+    Window(WindowInfo),
+    /// Grid points: click (or only move the pointer to) the centre of the label's frame.
+    Points { move_only: bool },
 }
 
 struct Visual {
@@ -128,6 +143,7 @@ impl<P: Platform> Controller<P> {
         }
         let result = match command {
             Command::Hint => self.start_hint(),
+            Command::Points { move_only } => self.start_points(move_only),
             Command::Scroll => self.start_scroll(),
             Command::Grid => self.start_grid(),
             Command::Visual => self.start_visual(None, false),
@@ -319,14 +335,31 @@ impl<P: Platform> Controller<P> {
             visible(found, window.frame),
             DEFAULT_MERGE_IOU,
         ));
+        self.start_labels(elements, Target::Window(window))
+    }
+
+    fn start_points(&mut self, move_only: bool) -> vimos_platform::Result<()> {
+        let window = self.platform.focused_window()?;
+        let display = self.platform.display_frame(&window)?;
+        let alphabet = self.config.alphabet();
+        let points = point_grid(display, alphabet.len());
+        self.start_labels(points, Target::Points { move_only })
+    }
+
+    /// Hint mode over `elements`: draws their labels and takes the keyboard.
+    fn start_labels(
+        &mut self,
+        elements: Vec<Element>,
+        target: Target,
+    ) -> vimos_platform::Result<()> {
         let (mode, outcome) = HintMode::new(&elements, &self.config.alphabet());
         if outcome == HintOutcome::Cancel {
             return Ok(());
         }
         self.mode = Mode::Hint {
             mode,
-            window,
             elements,
+            target,
         };
         self.apply_hint(outcome);
         if matches!(self.mode, Mode::Hint { .. }) {
@@ -560,8 +593,8 @@ impl<P: Platform> Controller<P> {
     fn apply_hint(&mut self, outcome: HintOutcome) {
         let Mode::Hint {
             mode,
-            window,
             elements,
+            target,
         } = &self.mode
         else {
             return;
@@ -577,16 +610,28 @@ impl<P: Platform> Controller<P> {
                 self.platform.overlay().show_labels(&labels, &typed);
             }
             HintOutcome::Act { id, action } => {
-                let (window, element) = (
-                    window.clone(),
-                    elements.iter().find(|e| e.id == id).cloned(),
-                );
+                let element = elements.iter().find(|e| e.id == id).cloned();
+                let target = target.clone();
+                // Release the keyboard and hide the labels before acting.
                 self.end();
-                if let Some(element) = element {
-                    let prefer = self.config.prefer_for(&window.app_id);
-                    if let Err(e) = self.platform.perform(&window, &element, action, prefer) {
-                        eprintln!("vimos: {e}");
+                let Some(element) = element else { return };
+                let result = match target {
+                    Target::Window(window) => {
+                        let prefer = self.config.prefer_for(&window.app_id);
+                        self.platform.perform(&window, &element, action, prefer)
                     }
+                    Target::Points { move_only } => {
+                        let f = element.frame;
+                        let (x, y) = (f.x + f.w / 2.0, f.y + f.h / 2.0);
+                        if move_only {
+                            self.platform.move_pointer(x, y)
+                        } else {
+                            self.platform.click_at(x, y, action == Action::RightClick)
+                        }
+                    }
+                };
+                if let Err(e) = result {
+                    eprintln!("vimos: {e}");
                 }
             }
             HintOutcome::Cancel => self.end(),

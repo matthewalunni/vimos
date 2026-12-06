@@ -5,7 +5,8 @@
 Keyboard hints for every macOS app. Press a key (the hotkeys are built in) and every clickable thing in the focused
 window gets a short label: type the label to click it. A scroll mode moves through lists
 with `j`/`k`, `/` searches what's in a pane like nvim, a 3×3 grid can click anywhere,
-even where apps expose nothing to click, and visual mode selects and copies text with vim
+even where apps expose nothing to click, points mode labels an even grid over the
+whole screen, and visual mode selects and copies text with vim
 keys in any terminal.
 
 It works the way Vimium works in a browser, but for Finder, Messages, Slack, Discord,
@@ -33,9 +34,10 @@ opens Settings, where you can change any key.
 | `vimos scroll` | Scroll mode on the focused pane, shown with a yellow outline. `j`/`k` move one row, `h`/`l` left/right, `d`/`u` half a page, `gg`/`G` to the first/last row, `Tab` next pane, `Esc` or `i` to leave. In lists (Finder, sidebars, tables) every key moves the selection, so they work together; elsewhere `d`/`u`/`gg`/`G` scroll the view. |
 | `/` (in scroll mode) | nvim-like search of what's in view in the pane. Type to outline matches (smartcase: case-insensitive unless you type a capital), `Enter` selects the current match, `n`/`N` go to the next/previous one, `Esc` clears. |
 | `vimos visual` | Selects text with the keyboard, in any terminal or app where dragging selects text. Every word gets a label: type one to start there, or `/` and a few letters, then `Enter`. Extend with `h`/`l`, `w`/`b`/`e`, `0`/`$`, `j`/`k`; `v`/`V` switch between characters and whole lines; `y` copies and exits; `Esc` cancels. Also `v`/`V` in scroll mode, on that pane. |
+| `vimos points` | Labels an even grid of points over the whole display holding the focused window, whatever is under them. Type a label to click there; `Shift` on the last letter right-clicks; `Esc` cancels. `vimos points --move` only moves the pointer. For canvases, images, games and empty spots where hint mode finds nothing. No built-in hotkey yet: bind it in a hotkey tool (see [Using AeroSpace or skhd instead](#using-aerospace-or-skhd-instead)). |
 | `vimos grid` | Splits the window 3×3, lettered `q w e` / `a s d` / `z x c`. Each letter zooms into that cell, `Backspace` zooms out, `Space` clicks the centre (`Shift+Space` right-clicks), `Esc` cancels. For canvases, games and anything without labels. |
 
-Hint, grid and visual modes close after 10 seconds without a key. A mouse click or switching apps
+Hint, points, grid and visual modes close after 10 seconds without a key. A mouse click or switching apps
 ends any mode. While a mode is open, vimos takes every plain key, but key combos with
 `Cmd`, `Ctrl` or `Option` still reach the app, so your window manager keys keep working.
 
@@ -92,6 +94,30 @@ small to split (under 6 points), more letters are ignored; press `Space`. The gr
 closes by itself after 10 seconds without a key.
 
 Example: `Option-/`, `s`, `Space` clicks the middle of the window.
+
+### Points, step by step
+
+Points mode is the one-step version of the grid: every spot gets its label at once, so
+one or two letters click it. Use it on canvases, images, maps, games, or anywhere hint
+mode has nothing to label. It works like the hint mode in
+[warpd](https://github.com/rvaiya/warpd).
+
+**1. Open it.** Run `vimos points`, or press the key you bound to it (`Option-'` in the
+examples below). The whole display holding the focused window gets an even grid of
+yellow labels, over windows, the desktop and the Dock alike.
+
+**2. Type the label nearest your target.** The labels use your hint alphabet
+(`asdfghjkl` unless you changed it), and the grid is sized so no label is longer than
+two letters. After the first letter only the labels starting with it stay.
+
+**3. The click lands under the label.** Points mode closes and clicks the spot the label
+covered. `Shift` on the last letter right-clicks instead. With `vimos points --move`, the
+pointer only moves there, so you can scroll or drag from that spot.
+
+`Backspace` takes back a letter, `Esc` closes without clicking, and points mode closes by
+itself after 10 seconds without a key. A longer `hint.alphabet` gives a finer grid (26
+letters give about 670 points on a laptop screen; the 9 default letters give about 80).
+For a spot between two labels, use the grid, which zooms in as far as you need.
 
 ### Visual mode, step by step
 
@@ -311,7 +337,7 @@ visual = ""
 ```
 
 Otherwise one key can run a mode twice. The examples use `Option-;`, `Option-.`, `Option-/`
-and `Option-v`.
+and `Option-v`, and add `Option-'` for points mode, which has no built-in hotkey.
 
 **AeroSpace** (`~/.aerospace.toml`, under `[mode.main.binding]`):
 
@@ -320,6 +346,7 @@ alt-semicolon = 'exec-and-forget ~/.local/bin/vimos hint'
 alt-period = 'exec-and-forget ~/.local/bin/vimos scroll'
 alt-slash = 'exec-and-forget ~/.local/bin/vimos grid'
 alt-v = 'exec-and-forget ~/.local/bin/vimos visual'
+alt-quote = 'exec-and-forget ~/.local/bin/vimos points'
 ```
 
 **skhd** (`~/.skhdrc`):
@@ -329,13 +356,14 @@ alt - 0x29 : ~/.local/bin/vimos hint
 alt - 0x2F : ~/.local/bin/vimos scroll
 alt - 0x2C : ~/.local/bin/vimos grid
 alt - v : ~/.local/bin/vimos visual
+alt - 0x27 : ~/.local/bin/vimos points
 ```
 
 **Hammerspoon** (`~/.hammerspoon/init.lua`):
 
 ```lua
 local vimos = os.getenv("HOME") .. "/.local/bin/vimos"
-for key, cmd in pairs({ [";"] = "hint", ["."] = "scroll", ["/"] = "grid", v = "visual" }) do
+for key, cmd in pairs({ [";"] = "hint", ["."] = "scroll", ["/"] = "grid", v = "visual", ["'"] = "points" }) do
   hs.hotkey.bind({ "alt" }, key, function() hs.task.new(vimos, nil, { cmd }):start() end)
 end
 ```
@@ -441,7 +469,7 @@ Then remove Vimos from System Settings → Privacy & Security → Accessibility.
 ## How it works
 
 A small background process (`vimos daemon`, started by the LaunchAgent) owns the Accessibility
-permission. The `vimos hint|scroll|grid|visual` commands, and the built-in hotkeys, send one line to it over a Unix socket.
+permission. The `vimos hint|points|scroll|grid|visual` commands, and the built-in hotkeys, send one line to it over a Unix socket.
 To label a window it walks that window's accessibility tree, keeps what can be pressed and
 is visible, and draws labels on a transparent, click-through panel that never takes
 focus. While a mode is open, an event tap takes plain key presses and hands them to the

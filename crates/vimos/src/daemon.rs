@@ -445,9 +445,11 @@ fn before_trust(command: Command) -> BeforeTrust {
     match command {
         Command::Reload => BeforeTrust::Reload,
         Command::Settings => BeforeTrust::OpenSettings,
-        Command::Hint | Command::Scroll | Command::Grid | Command::Visual => {
-            BeforeTrust::NeedsPermission
-        }
+        Command::Hint
+        | Command::Points { .. }
+        | Command::Scroll
+        | Command::Grid
+        | Command::Visual => BeforeTrust::NeedsPermission,
     }
 }
 
@@ -766,6 +768,7 @@ mod tests {
         assert_eq!(before_trust(Command::Settings), BeforeTrust::OpenSettings);
         for c in [
             Command::Hint,
+            Command::Points { move_only: false },
             Command::Scroll,
             Command::Grid,
             Command::Visual,

@@ -407,8 +407,44 @@ impl Platform for MacPlatform {
         Ok(frame)
     }
 
+    fn display_frame(&self, w: &WindowInfo) -> Result<Rect> {
+        use core_graphics::display::CGDisplay;
+        let to_rect = |d: CGDisplay| {
+            let b = d.bounds();
+            Rect {
+                x: b.origin.x,
+                y: b.origin.y,
+                w: b.size.width,
+                h: b.size.height,
+            }
+        };
+        let displays: Vec<Rect> = CGDisplay::active_displays()
+            .map_err(|e| PlatformError::Other(format!("can't list displays ({e})")))?
+            .into_iter()
+            .map(|id| to_rect(CGDisplay::new(id)))
+            .collect();
+        // The display holding the window's centre, else the one it overlaps most.
+        let (cx, cy) = (w.frame.x + w.frame.w / 2.0, w.frame.y + w.frame.h / 2.0);
+        let overlap = |d: &Rect| d.intersection(&w.frame).map_or(0.0, |r| r.area());
+        Ok(displays
+            .iter()
+            .find(|d| cx >= d.x && cx < d.x + d.w && cy >= d.y && cy < d.y + d.h)
+            .or_else(|| {
+                displays
+                    .iter()
+                    .max_by(|a, b| overlap(a).total_cmp(&overlap(b)))
+            })
+            .copied()
+            .unwrap_or_else(|| to_rect(CGDisplay::main())))
+    }
+
     fn click_at(&self, x: f64, y: f64, right: bool) -> Result<()> {
         input::click(core_graphics::geometry::CGPoint::new(x, y), right);
+        Ok(())
+    }
+
+    fn move_pointer(&self, x: f64, y: f64) -> Result<()> {
+        input::move_to(core_graphics::geometry::CGPoint::new(x, y));
         Ok(())
     }
 
