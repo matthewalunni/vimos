@@ -13,9 +13,13 @@ It works the way Vimium works in a browser, but for Finder, Messages, Slack, Dis
 System Settings and most other apps. It reads the macOS Accessibility tree and draws
 labels over the window; nothing is injected into the apps.
 
-<img src="docs/images/hint-calculator.png" alt="Calculator with a yellow label on every button: F, G, H, J on the top row, then K, L, AA, AS and so on" width="230">
+<img src="docs/images/hint-mode.gif" alt="Hint mode with no mouse: Finder gets a yellow label on everything clickable, typing ss opens Applications, sd and Cmd-O open Calculator, then labels on every Calculator button type 12 × 3 = 36" width="900">
 
-*Hint mode in Calculator. Type `ad` to press 4, `sg` to press =.*
+*Hint mode: Finder to Calculator to 12 × 3 = 36, all from the keyboard.*
+
+<!-- 45-second explainer with voiceover. To show it inline, edit this README on GitHub, drag
+     vimos-explainer.mp4 onto this spot, and GitHub turns it into a video player. -->
+**[Watch the 45-second explainer](VIDEO_URL)**: hint mode, scroll and search, the grid and visual mode, with sound.
 
 Part of [vim-everywhere](https://github.com/matthewalunni/vim-everywhere).
 
