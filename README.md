@@ -17,9 +17,9 @@ labels over the window; nothing is injected into the apps.
 
 *Hint mode: Finder to Calculator to 12 × 3 = 36, all from the keyboard.*
 
-<!-- 52-second explainer with voiceover. To show it inline, edit this README on GitHub, drag
+<!-- 59-second explainer with voiceover. To show it inline, edit this README on GitHub, drag
      vimos-explainer.mp4 onto this spot, and GitHub turns it into a video player. -->
-**[Watch the 52-second explainer](VIDEO_URL)**: hint mode, scroll and search, the grid and visual mode in a terminal and in Chrome, with the keys for each step and sound.
+**[Watch the 59-second explainer](VIDEO_URL)**: hint mode, scroll and search, the grid, points mode, and visual mode in a terminal and in Chrome, with the keys for each step and sound.
 
 Part of [vim-everywhere](https://github.com/matthewalunni/vim-everywhere).
 
