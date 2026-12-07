@@ -33,6 +33,26 @@ pub fn point_grid(area: Rect, spacing: f64) -> Vec<Element> {
         .collect()
 }
 
+/// The most points `letters` label letters cover with three-letter labels (`n³`), but
+/// never fewer than 100, so a short alphabet still gets a usable grid.
+pub fn max_points(letters: usize) -> usize {
+    letters.saturating_pow(3).max(100)
+}
+
+/// [`point_grid`], with the spacing widened (5% at a time) until there are at most `max`
+/// points. A large display at a small spacing would otherwise get thousands of
+/// four-letter labels that cover what's under them.
+pub fn fitted_point_grid(area: Rect, spacing: f64, max: usize) -> Vec<Element> {
+    let mut spacing = spacing;
+    loop {
+        let points = point_grid(area, spacing);
+        if points.len() <= max.max(1) {
+            return points;
+        }
+        spacing *= 1.05;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,5 +184,35 @@ mod tests {
                 action: Action::RightClick
             }
         );
+    }
+
+    #[test]
+    fn a_large_display_widens_the_spacing_to_keep_three_letter_labels() {
+        // 3840 × 2160 at 50 would be 77 × 43 = 3311 points: four letters each with 9.
+        let big = Rect {
+            x: 0.,
+            y: 0.,
+            w: 3840.,
+            h: 2160.,
+        };
+        assert_eq!(point_grid(big, 50.0).len(), 77 * 43);
+        let pts = fitted_point_grid(big, 50.0, max_points(9));
+        assert!(pts.len() <= 729 && pts.len() > 600, "{}", pts.len());
+        let labels = assign_labels(&pts, &home_row());
+        assert!(labels.iter().all(|(l, _)| l.len() <= 3));
+        // A grid that already fits is left alone.
+        assert_eq!(
+            fitted_point_grid(SCREEN, 50.0, max_points(9)).len(),
+            point_grid(SCREEN, 50.0).len()
+        );
+        // Bad spacing still gives no points rather than looping.
+        assert!(fitted_point_grid(big, f64::NAN, 100).is_empty());
+    }
+
+    #[test]
+    fn max_points_is_three_letters_but_at_least_100() {
+        assert_eq!(max_points(9), 729);
+        assert_eq!(max_points(26), 17_576);
+        assert_eq!(max_points(2), 100);
     }
 }

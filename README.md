@@ -7,15 +7,19 @@ window gets a short label: type the label to click it. A scroll mode moves throu
 with `j`/`k`, `/` searches what's in a pane like nvim, a 3×3 grid can click anywhere,
 even where apps expose nothing to click, points mode labels an even grid over the
 whole screen, and visual mode selects and copies text with vim
-keys in any terminal.
+keys in terminals, browsers and any app where dragging selects text.
 
 It works the way Vimium works in a browser, but for Finder, Messages, Slack, Discord,
 System Settings and most other apps. It reads the macOS Accessibility tree and draws
 labels over the window; nothing is injected into the apps.
 
-<img src="docs/images/hint-calculator.png" alt="Calculator with a yellow label on every button: F, G, H, J on the top row, then K, L, AA, AS and so on" width="230">
+<img src="docs/images/hint-mode.gif" alt="Hint mode with no mouse: Finder gets a yellow label on everything clickable, typing ss opens Applications, sd and Cmd-O open Calculator, then labels on every Calculator button type 12 × 3 = 36" width="900">
 
-*Hint mode in Calculator. Type `ad` to press 4, `sg` to press =.*
+*Hint mode: Finder to Calculator to 12 × 3 = 36, all from the keyboard.*
+
+https://github.com/user-attachments/assets/625d565d-d90d-44cb-8348-5efdc71c3d16
+
+*The 58-second tour, with sound: hint mode, scroll and search, the grid, points mode, and visual mode in a terminal and in Chrome.*
 
 Part of [vim-everywhere](https://github.com/matthewalunni/vim-everywhere).
 
@@ -108,8 +112,9 @@ yellow labels, over windows, the desktop and the Dock alike.
 
 **2. Type the label nearest your target.** The labels use your hint letters
 (`asdfghjkl` unless you changed them) and get only as long as the grid needs: three
-letters at the default spacing on a laptop screen, four on a large external display
-unless you add letters or widen the spacing. After each letter only the labels
+letters at the default spacing. On a display too big for three-letter labels (a 4K
+screen at full resolution), vimos widens the spacing until they fit, rather than
+covering the screen in four-letter labels. After each letter only the labels
 starting with what you've typed stay.
 
 **3. The click lands under the label.** Points mode closes and clicks the spot the label
@@ -123,7 +128,8 @@ itself after 10 seconds without a key.
 
 - **Spacing** is about how far apart the points are, in screen points (50 by default,
   at least 40). At 50 a 1440×900 screen gets 29 × 18 = 522 points. Smaller spacing
-  means more points and, past a point, longer labels.
+  means more points, up to what three-letter labels can cover (729 with the nine
+  home-row letters); past that the spacing is widened to fit.
 - **Label letters** are points mode's own letters. Leave it empty to use the hint
   letters. More letters keep labels short: with 26, the 522 points above need only two
   letters each, but some of them are off the home row. Hint mode keeps its own letters

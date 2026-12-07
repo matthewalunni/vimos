@@ -118,6 +118,18 @@ impl TextGrid {
             .collect()
     }
 
+    /// The closest match to `query`: fewest edits first, then the first in document
+    /// order. An exact match further down beats a near one above it, so a short fuzzy
+    /// hit (a heading, a menu) doesn't take `Enter` away from the word that was typed.
+    pub fn best_match(&self, query: &str) -> Option<Pos> {
+        (0..self.rows.len())
+            .filter_map(|row| {
+                fuzzy_distance(&self.rows[row].text, query).map(|(col, e)| (e, Pos { row, col }))
+            })
+            .min_by_key(|&(e, p)| (e, p))
+            .map(|(_, p)| p)
+    }
+
     /// How many rows the text moved since `old` was read (positive: down), found as
     /// the shift under which the most rows still match: exact matches first (log lines
     /// often differ by one character, so near matches line up at every shift), then near
@@ -616,6 +628,22 @@ mod tests {
             ("error again", 2),
         ]));
         assert_eq!(g.find("error"), vec![pos(0, 3), pos(2, 0)]);
+    }
+
+    #[test]
+    fn best_match_prefers_fewer_edits_over_document_order() {
+        let g = TextGrid::new(mono(&[
+            ("visuel", 0),
+            ("nothing", 1),
+            ("the visual mode", 2),
+        ]));
+        // Row 0 is one edit away, row 2 exact: `find` lists row 0 first, Enter takes row 2.
+        assert_eq!(g.find("visual")[0], pos(0, 0));
+        assert_eq!(g.best_match("visual"), Some(pos(2, 3)));
+        // Equal matches: the first one.
+        let g = TextGrid::new(mono(&[("error", 0), ("error", 1)]));
+        assert_eq!(g.best_match("error"), Some(pos(0, 0)));
+        assert_eq!(g.best_match("zzzzzz"), None);
     }
 
     #[test]

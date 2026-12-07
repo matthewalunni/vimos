@@ -6,7 +6,7 @@ use vimos_core::{
     Action, Config, DEFAULT_MERGE_IOU, Element, ElementId, GridMode, GridOutcome, HintMode,
     HintOutcome, Key, MouseStep, OcrLine, Rect, ScrollAction, ScrollArea, ScrollAreaId, ScrollMode,
     ScrollOutcome, Search, SearchOutcome, TextGrid, VisualMode, VisualOutcome, area_containing,
-    collapse_rows, key_matches, merge_overlapping, point_grid, visible,
+    collapse_rows, fitted_point_grid, key_matches, max_points, merge_overlapping, visible,
 };
 use vimos_platform::{CaptureEvent, Platform, PlatformError, WindowInfo};
 
@@ -344,8 +344,9 @@ impl<P: Platform> Controller<P> {
         // Points don't need a window: with none (an empty desktop), use the pointer's display.
         let near = self.platform.focused_window().ok().map(|w| w.frame);
         let display = self.platform.display_frame(near)?;
-        let points = point_grid(display, self.config.points.spacing);
         let alphabet = self.config.points_alphabet();
+        let max = max_points(alphabet.len());
+        let points = fitted_point_grid(display, self.config.points.spacing, max);
         self.start_labels(points, &alphabet, Target::Points { move_only })
     }
 
