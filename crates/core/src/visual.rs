@@ -323,7 +323,7 @@ impl VisualMode {
             }
             Key::Char { c, shift } => query.push(typed_char(c, shift)),
             Key::Enter => {
-                if let Some(&at) = self.grid.find(&query).first() {
+                if let Some(at) = self.grid.best_match(&query) {
                     return self.begin(at);
                 }
             }
@@ -471,10 +471,12 @@ impl VisualMode {
             let c = self.cell(cursor);
             let y = c.y + c.h / 2.;
             if cursor >= anchor {
-                Point {
-                    x: c.x + c.w - 1.,
-                    y,
-                }
+                // On a row's last character, drag just past it: OCR's cells are guesses
+                // in proportional fonts, and a point inside the last one can land on
+                // its left half, which leaves it out.
+                let last = cursor.col + 1 >= self.grid.row_len(cursor.row);
+                let x = if last { c.x + c.w + 2. } else { c.x + c.w - 1. };
+                Point { x, y }
             } else {
                 Point { x: c.x + 1., y }
             }
@@ -572,6 +574,37 @@ mod tests {
             x: (text_col + 1) as f64 * CW - 1.,
             y: row as f64 * CH + CH / 2.,
         }
+    }
+
+    /// Just past the right edge of the cell at `text_col`: where a forward drag ends on
+    /// a row's last character.
+    fn past(row: usize, text_col: usize) -> Point {
+        Point {
+            x: (text_col + 1) as f64 * CW + 2.,
+            y: row as f64 * CH + CH / 2.,
+        }
+    }
+
+    #[test]
+    fn enter_in_prompt_takes_the_closest_match_not_the_first() {
+        let (mut m, _) = VisualMode::new(
+            mono(&["visuel", "the visual mode"]),
+            &ABC,
+            false,
+            &Default::default(),
+        );
+        m.on_key(key('/'));
+        for c in "visual".chars() {
+            m.on_key(key(c));
+        }
+        assert_eq!(
+            m.on_key(Key::Enter),
+            VisualOutcome::Mouse {
+                steps: vec![MouseStep::Down(left(1, 4)), MouseStep::Drag(right(1, 4))],
+                cursor: cell(1, 4),
+                linewise: false
+            }
+        );
     }
 
     fn cell(row: usize, text_col: usize) -> Rect {
@@ -781,12 +814,12 @@ mod tests {
     }
 
     #[test]
-    fn dollar_is_shift_4() {
+    fn dollar_is_shift_4_and_drags_past_the_last_character() {
         let mut m = on_cde();
         assert_eq!(
             m.on_key(shifted('4')),
             VisualOutcome::Mouse {
-                steps: vec![MouseStep::Drag(right(0, 5))],
+                steps: vec![MouseStep::Drag(past(0, 5))],
                 cursor: cell(0, 5),
                 linewise: false
             }
@@ -901,7 +934,8 @@ mod tests {
         assert_eq!(
             m.on_key(key('l')),
             VisualOutcome::Mouse {
-                steps: vec![MouseStep::Drag(right(1, 4))],
+                // "fghij" ends at col 4, so the drag goes just past it.
+                steps: vec![MouseStep::Drag(past(1, 4))],
                 cursor: cell(1, 4),
                 linewise: false
             }
